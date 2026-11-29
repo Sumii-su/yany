@@ -3,6 +3,7 @@ package com.xinyu.companion.ui.settings
 import com.xinyu.companion.domain.CompanionProfile
 import com.xinyu.companion.domain.ConversationStyle
 import com.xinyu.companion.domain.provider.ProviderConfig
+import com.xinyu.companion.domain.settings.UiPreferences
 
 data class SettingsUiState(
     val loaded: Boolean = false,
@@ -18,4 +19,5 @@ data class SettingsUiState(
     val isUpdatingAvatar: Boolean = false,
     val autoMemoryEnabled: Boolean = true,
     val memoryCount: Int = 0,
+    val uiPreferences: UiPreferences = UiPreferences(),
 )

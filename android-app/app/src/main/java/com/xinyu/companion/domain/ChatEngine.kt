@@ -15,6 +15,7 @@ import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
@@ -36,6 +37,14 @@ data class ChatEngineState(
     val safetyLevel: String = "normal",
     val retryableAssistantMessageId: String? = null,
     val liveContextLabel: String? = null,
+    val queuedMessages: List<QueuedUserMessage> = emptyList(),
+)
+
+data class QueuedUserMessage(
+    val id: String = UUID.randomUUID().toString(),
+    val text: String,
+    val approvedSearchQuery: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
 )
 
 @Singleton
@@ -54,6 +63,7 @@ class ChatEngine @Inject constructor(
     @ApplicationScope private val scope: CoroutineScope,
 ) {
     private val running = AtomicBoolean(false)
+    private val dispatchLock = Any()
     private val runSequence = AtomicLong(0)
     private val activeRun = AtomicLong(0)
     private var activeJob: Job? = null
@@ -69,17 +79,33 @@ class ChatEngine @Inject constructor(
     ): Boolean {
         val clean = text.trim()
         if (clean.isBlank()) return false
-        val runId = beginRun() ?: return false
-        activeJob = scope.launch {
-            execute(
-                conversationId = conversationId,
-                companion = companion,
-                prepare = { store.appendTurn(conversationId, clean) },
-                approvedSearchQuery = approvedSearchQuery,
-                runId = runId,
-            )
+        synchronized(dispatchLock) {
+            if (running.get()) {
+                val currentQueue = mutableState.value.queuedMessages
+                if (currentQueue.size >= MAX_QUEUED_MESSAGES) return false
+                mutableState.update {
+                    it.copy(
+                        queuedMessages = it.queuedMessages + QueuedUserMessage(
+                            text = clean,
+                            approvedSearchQuery = approvedSearchQuery,
+                        ),
+                    )
+                }
+                return true
+            }
+
+            val runId = beginRun() ?: return false
+            activeJob = scope.launch {
+                execute(
+                    conversationId = conversationId,
+                    companion = companion,
+                    prepare = { store.appendTurn(conversationId, clean) },
+                    approvedSearchQuery = approvedSearchQuery,
+                    runId = runId,
+                )
+            }
+            return true
         }
-        return true
     }
 
     fun retry(
@@ -103,6 +129,9 @@ class ChatEngine @Inject constructor(
     }
 
     fun stop() {
+        synchronized(dispatchLock) {
+            mutableState.update { it.copy(queuedMessages = emptyList()) }
+        }
         activeJob?.cancel()
     }
 
@@ -117,10 +146,12 @@ class ChatEngine @Inject constructor(
 
     fun resetSession() {
         stop()
-        activeJob = null
-        activeRun.set(0)
-        running.set(false)
-        mutableState.value = ChatEngineState()
+        synchronized(dispatchLock) {
+            activeJob = null
+            activeRun.set(0)
+            running.set(false)
+            mutableState.value = ChatEngineState()
+        }
     }
 
     private fun beginRun(): Long? {
@@ -156,11 +187,15 @@ class ChatEngine @Inject constructor(
 
             turn = prepare() ?: throw ChatEngineException("找不到可重试的对话")
             val safety = safetyPolicy.assess(turn.user.content)
-            mutableState.value = ChatEngineState(
-                isStreaming = true,
-                safetyLevel = safety.level,
-                liveContextLabel = "正在检查本轮可用信息",
-            )
+            mutableState.update {
+                it.copy(
+                    isStreaming = true,
+                    error = null,
+                    safetyLevel = safety.level,
+                    retryableAssistantMessageId = null,
+                    liveContextLabel = "正在检查本轮可用信息",
+                )
+            }
 
             val history = store.getMessages(conversationId)
             val perceptionContext = try {
@@ -298,26 +333,32 @@ class ChatEngine @Inject constructor(
                 }
             }
             if (activeRun.compareAndSet(runId, 0)) {
-                mutableState.update {
-                    it.copy(
-                        isStreaming = false,
-                        error = persistenceError
-                            ?: if (finalStatus == MessageStatus.FAILED) snapshot.error else null,
-                        liveContextLabel = null,
-                        retryableAssistantMessageId =
-                            if (persistenceError == null &&
-                                finalStatus == MessageStatus.FAILED &&
-                                snapshot.retryable &&
-                                completedTurn != null
-                            ) {
-                                completedTurn.assistant.id
-                            } else {
-                                null
-                            },
+                synchronized(dispatchLock) {
+                    mutableState.update {
+                        it.copy(
+                            isStreaming = false,
+                            error = persistenceError
+                                ?: if (finalStatus == MessageStatus.FAILED) snapshot.error else null,
+                            liveContextLabel = null,
+                            retryableAssistantMessageId =
+                                if (persistenceError == null &&
+                                    finalStatus == MessageStatus.FAILED &&
+                                    snapshot.retryable &&
+                                    completedTurn != null
+                                ) {
+                                    completedTurn.assistant.id
+                                } else {
+                                    null
+                                },
+                        )
+                    }
+                    activeJob = null
+                    running.set(false)
+                    dispatchNextQueuedLocked(
+                        conversationId = conversationId,
+                        companion = companion,
                     )
                 }
-                activeJob = null
-                running.set(false)
                 if (finalStatus == MessageStatus.COMPLETED) {
                     memoryCoordinator.onTurnCompleted(conversationId, companion)
                 }
@@ -325,9 +366,51 @@ class ChatEngine @Inject constructor(
         }
     }
 
-    private companion object {
-        const val SAVE_INTERVAL_MS = 450L
-        const val PERCEPTION_TIMEOUT_MS = 30_000L
+    private fun dispatchNextQueuedLocked(
+        conversationId: String,
+        companion: CompanionProfile,
+    ) {
+        if (running.get()) return
+        val next = mutableState.value.queuedMessages.firstOrNull() ?: return
+        val runId = beginRun() ?: return
+        activeJob = scope.launch {
+            execute(
+                conversationId = conversationId,
+                companion = companion,
+                prepare = {
+                    val turn = runCatching {
+                        store.appendTurn(conversationId, next.text)
+                    }.getOrElse { error ->
+                        mutableState.update { state ->
+                            state.copy(
+                                queuedMessages = state.queuedMessages.filterNot {
+                                    it.id == next.id
+                                },
+                                error = error.message ?: "排队消息发送失败",
+                            )
+                        }
+                        throw error
+                    }
+                    mutableState.update { state ->
+                        state.copy(
+                            queuedMessages = state.queuedMessages.filterNot {
+                                it.id == next.id
+                            },
+                        )
+                    }
+                    turn
+                },
+                approvedSearchQuery = next.approvedSearchQuery,
+                runId = runId,
+            )
+        }
+    }
+
+    companion object {
+        const val MAX_QUEUED_MESSAGES = 3
+
+        private const val SAVE_INTERVAL_MS = 450L
+        private const val PERCEPTION_TIMEOUT_MS = 30_000L
 
         fun perceptionStatus(context: PerceptionPromptContext): String? = when {
             context.search != null -> "已联网搜索 ${context.search.results.size} 个来源"

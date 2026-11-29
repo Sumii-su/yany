@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Visibility
@@ -96,6 +97,7 @@ fun SettingsScreen(
     autoMemoryEnabled: Boolean = state.autoMemoryEnabled,
     memoryCount: Int = state.memoryCount,
     onAutoMemoryChange: (Boolean) -> Unit,
+    onOpenAppearance: () -> Unit = {},
     onOpenMemory: () -> Unit,
     onOpenPerception: () -> Unit,
     onOpenReminders: () -> Unit = {},
@@ -191,6 +193,18 @@ fun SettingsScreen(
                         },
                         onResetAvatar = onResetCompanionAvatar,
                     )
+
+                    SectionContainer(
+                        title = "界面",
+                        subtitle = "配色、字号、气泡和聊天顶栏",
+                    ) {
+                        NavigationEntryRow(
+                            icon = Icons.Outlined.Palette,
+                            title = "外观与阅读",
+                            subtitle = state.uiPreferences.summaryLabel(),
+                            onClick = onOpenAppearance,
+                        )
+                    }
 
                     ConversationStyleSection(
                         style = state.conversationStyle,
@@ -308,7 +322,7 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun ProviderConnectionSection(
+internal fun ProviderConnectionSection(
     state: SettingsUiState,
     onKeyChange: (String) -> Unit,
     onModelChange: (String) -> Unit,
@@ -417,7 +431,7 @@ private fun ProviderConnectionSection(
 }
 
 @Composable
-private fun CompanionProfileSection(
+internal fun CompanionProfileSection(
     profile: CompanionProfile,
     nameDraft: String,
     isUpdatingAvatar: Boolean,
@@ -524,7 +538,7 @@ private fun NavigationEntryRow(
 }
 
 @Composable
-private fun ConversationStyleSection(
+internal fun ConversationStyleSection(
     style: ConversationStyle,
     onStyleChange: (Float, Float, ReplyLength) -> Unit,
 ) {

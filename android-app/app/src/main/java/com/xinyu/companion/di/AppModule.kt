@@ -25,6 +25,7 @@ import com.xinyu.companion.data.security.DatabasePassphraseProvider
 import com.xinyu.companion.data.settings.SharedPreferencesChatStyleStore
 import com.xinyu.companion.data.settings.SharedPreferencesMemorySettingsStore
 import com.xinyu.companion.data.settings.SharedPreferencesPerceptionSettingsStore
+import com.xinyu.companion.data.settings.SharedPreferencesUiSettingsStore
 import com.xinyu.companion.domain.ContextAssembler
 import com.xinyu.companion.domain.SafetyPolicy
 import com.xinyu.companion.domain.coroutines.ApplicationScope
@@ -53,6 +54,7 @@ import com.xinyu.companion.domain.reminder.ReminderAlarmScheduler
 import com.xinyu.companion.domain.reminder.ReminderRuleStore
 import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
+import com.xinyu.companion.domain.settings.UiSettingsStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -239,6 +241,12 @@ object AppModule {
     fun provideChatStyleStore(
         @ApplicationContext context: Context,
     ): ChatStyleStore = SharedPreferencesChatStyleStore(context)
+
+    @Provides
+    @Singleton
+    fun provideUiSettingsStore(
+        store: SharedPreferencesUiSettingsStore,
+    ): UiSettingsStore = store
 
     @Provides
     @Singleton

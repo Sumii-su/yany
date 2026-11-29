@@ -1,6 +1,5 @@
 package com.xinyu.companion.ui.chat
 
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -8,9 +7,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,19 +26,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
@@ -62,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,8 +77,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.xinyu.companion.domain.ChatMessage
+import com.xinyu.companion.domain.ChatEngine
 import com.xinyu.companion.domain.MessageRole
 import com.xinyu.companion.domain.MessageStatus
+import com.xinyu.companion.domain.settings.UiPreferences
 import com.xinyu.companion.ui.components.ActionSheet
 import com.xinyu.companion.ui.components.CompanionAvatar
 import com.xinyu.companion.ui.components.IntroHeroCard
@@ -86,6 +88,8 @@ import com.xinyu.companion.ui.components.MarkdownMessageText
 import com.xinyu.companion.ui.components.StatusPill
 import com.xinyu.companion.ui.components.StatusTone
 import com.xinyu.companion.ui.components.SubtleThinkingIndicator
+import com.xinyu.companion.ui.components.chatBubbleShape
+import com.xinyu.companion.ui.components.chatBubbleWidthFraction
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -97,21 +101,35 @@ fun ChatScreen(
     onSend: () -> Unit,
     onStop: () -> Unit,
     onRetry: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenDrawer: () -> Unit,
     companionAvatarPath: String? = state.companionAvatarPath,
     onSearchQueryChange: (String) -> Unit = {},
     onConfirmSearch: () -> Unit = {},
     onSendWithoutSearch: () -> Unit = {},
     onDismissSearchConfirmation: () -> Unit = {},
+    uiPreferences: UiPreferences = UiPreferences(),
 ) {
+    val initialVisibleMessageCount = 8
+    val historyPageSize = 8
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var showTimeReminder by rememberSaveable { mutableStateOf(false) }
-    val visibleMessages = remember(state.messages) {
+    var visibleMessageCount by remember { mutableIntStateOf(initialVisibleMessageCount) }
+    val allVisibleMessages = remember(state.messages) {
         state.messages.filterNot {
             it.content.isBlank() && it.status == MessageStatus.INTERRUPTED
         }
     }
+    val visibleStartIndex = (allVisibleMessages.size - visibleMessageCount).coerceAtLeast(0)
+    val visibleMessages = remember(allVisibleMessages, visibleMessageCount) {
+        allVisibleMessages.drop(visibleStartIndex)
+    }
+    val hasOlderMessages = visibleStartIndex > 0
+    val historyHeaderCount = if (hasOlderMessages) 1 else 0
+    val lastListIndex = visibleMessages.lastIndex + historyHeaderCount
+    val isDragged by listState.interactionSource.collectIsDraggedAsState()
+    var historyInteractionStarted by remember { mutableStateOf(false) }
+    var hasPositionedInitialWindow by remember { mutableStateOf(false) }
     var autoFollow by remember { mutableStateOf(true) }
     val nearBottom by remember {
         derivedStateOf {
@@ -123,16 +141,48 @@ fun ChatScreen(
         }
     }
 
-    LaunchedEffect(visibleMessages.size, visibleMessages.lastOrNull()?.id) {
+    LaunchedEffect(state.isConversationReady, allVisibleMessages.size) {
+        if (!hasPositionedInitialWindow && visibleMessages.isNotEmpty()) {
+            listState.scrollToItem(lastListIndex, scrollOffset = Int.MAX_VALUE)
+            hasPositionedInitialWindow = true
+        }
+    }
+    LaunchedEffect(visibleMessages.lastOrNull()?.id) {
         val last = visibleMessages.lastOrNull()
         if (last != null && (autoFollow || last.role == MessageRole.USER)) {
             autoFollow = true
-            listState.animateScrollToItem(visibleMessages.lastIndex)
+            listState.animateScrollToItem(lastListIndex)
         }
     }
     LaunchedEffect(visibleMessages.lastOrNull()?.content, state.isStreaming) {
         if (state.isStreaming && autoFollow && visibleMessages.isNotEmpty()) {
-            listState.scrollToItem(visibleMessages.lastIndex, scrollOffset = Int.MAX_VALUE)
+            listState.scrollToItem(lastListIndex, scrollOffset = Int.MAX_VALUE)
+        }
+    }
+    LaunchedEffect(isDragged) {
+        if (isDragged) historyInteractionStarted = true
+    }
+    LaunchedEffect(
+        listState,
+        hasOlderMessages,
+        historyInteractionStarted,
+        allVisibleMessages.size,
+    ) {
+        if (!hasOlderMessages || !historyInteractionStarted) return@LaunchedEffect
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.firstVisibleItemScrollOffset,
+                listState.isScrollInProgress,
+            )
+        }.collect { (firstIndex, firstOffset, scrolling) ->
+            if (!scrolling && firstIndex == 0 && firstOffset <= 16) {
+                visibleMessageCount = minOf(
+                    allVisibleMessages.size,
+                    visibleMessageCount + historyPageSize,
+                )
+                historyInteractionStarted = false
+            }
         }
     }
     LaunchedEffect(listState) {
@@ -155,9 +205,10 @@ fun ChatScreen(
         topBar = {
             CompanionHeader(
                 companionName = companionName,
-                companionAvatarPath = companionAvatarPath,
                 hasApiKey = state.hasApiKey,
-                onOpenSettings = onOpenSettings,
+                isStreaming = state.isStreaming,
+                showStatus = uiPreferences.showHeaderSubtitle,
+                onOpenDrawer = onOpenDrawer,
             )
         },
         bottomBar = {
@@ -192,13 +243,32 @@ fun ChatScreen(
                     CrisisCard()
                     Spacer(Modifier.height(8.dp))
                 }
+                AnimatedVisibility(visible = state.queuedMessageCount > 0) {
+                    StatusPill(
+                        label = "已排队 ${state.queuedMessageCount} / ${ChatEngine.MAX_QUEUED_MESSAGES}",
+                        tone = StatusTone.ACCENT,
+                        icon = Icons.Outlined.Schedule,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                AnimatedVisibility(visible = state.composerNotice != null) {
+                    Text(
+                        text = state.composerNotice.orEmpty(),
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 Composer(
                     companionName = companionName,
                     input = state.input,
                     isStreaming = state.isStreaming,
-                    canSend = state.hasApiKey && state.isConversationReady,
+                    canSend = state.hasApiKey &&
+                        state.isConversationReady &&
+                        state.queuedMessageCount < ChatEngine.MAX_QUEUED_MESSAGES,
                     hasApiKey = state.hasApiKey,
                     isConversationReady = state.isConversationReady,
+                    queueFull = state.queuedMessageCount >= ChatEngine.MAX_QUEUED_MESSAGES,
                     onInputChange = onInputChange,
                     onSend = {
                         autoFollow = true
@@ -225,6 +295,26 @@ fun ChatScreen(
                 ),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (hasOlderMessages) {
+                    item(key = "history-loader") {
+                        TextButton(
+                            onClick = {
+                                visibleMessageCount = minOf(
+                                    allVisibleMessages.size,
+                                    visibleMessageCount + historyPageSize,
+                                )
+                                historyInteractionStarted = false
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                "继续下拉，加载更早的对话",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
                 if (visibleMessages.isEmpty()) {
                     item {
                         IntroHeroCard(
@@ -235,11 +325,19 @@ fun ChatScreen(
                         )
                     }
                 }
-                items(visibleMessages, key = { it.id }) { message ->
+                itemsIndexed(
+                    items = visibleMessages,
+                    key = { _, message -> message.id },
+                ) { index, message ->
+                    val previousRole = visibleMessages.getOrNull(index - 1)?.role
                     MessageBubble(
                         message = message,
                         companionName = companionName,
                         companionAvatarPath = companionAvatarPath,
+                        uiPreferences = uiPreferences,
+                        showCompanionAvatar = uiPreferences.showCompanionAvatars &&
+                            message.role == MessageRole.ASSISTANT &&
+                            previousRole != MessageRole.ASSISTANT,
                         modifier = Modifier.animateItem(),
                     )
                 }
@@ -259,7 +357,7 @@ fun ChatScreen(
                             autoFollow = true
                             if (visibleMessages.isNotEmpty()) {
                                 coroutineScope.launch {
-                                    listState.animateScrollToItem(visibleMessages.lastIndex)
+                                    listState.animateScrollToItem(lastListIndex)
                                 }
                             }
                         },
@@ -385,58 +483,53 @@ private fun SearchConfirmationSheet(
 @Composable
 private fun CompanionHeader(
     companionName: String,
-    companionAvatarPath: String?,
     hasApiKey: Boolean,
-    onOpenSettings: () -> Unit,
+    isStreaming: Boolean,
+    showStatus: Boolean,
+    onOpenDrawer: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
         shadowElevation = 0.dp,
     ) {
-        Row(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(horizontal = 4.dp, vertical = 8.dp),
         ) {
-            CompanionAvatar(
-                name = companionName,
-                avatarPath = companionAvatarPath,
-                size = 44.dp,
-                prominent = true,
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        companionName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    StatusPill(
-                        label = "AI",
-                        tone = StatusTone.ACCENT,
-                        icon = Icons.Outlined.AutoAwesome,
-                    )
-                }
+            IconButton(
+                onClick = onOpenDrawer,
+                modifier = Modifier.align(Alignment.CenterStart),
+            ) {
+                Icon(Icons.Rounded.Menu, contentDescription = "打开抽屉")
+            }
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 56.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Text(
-                    if (hasApiKey) {
-                        "本地加密 · 必要上下文会发送给 DeepSeek"
-                    } else {
-                        "等待连接"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    companionName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Outlined.Settings, contentDescription = "设置")
+                if (showStatus) {
+                    Text(
+                        when {
+                            !hasApiKey -> "未连接"
+                            isStreaming -> "正在回复…"
+                            else -> "在线"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -447,6 +540,8 @@ private fun MessageBubble(
     message: ChatMessage,
     companionName: String,
     companionAvatarPath: String?,
+    uiPreferences: UiPreferences,
+    showCompanionAvatar: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val isUser = message.role == MessageRole.USER
@@ -455,21 +550,21 @@ private fun MessageBubble(
         horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Bottom,
     ) {
-        if (!isUser) {
-            CompanionAvatar(
-                name = companionName,
-                avatarPath = companionAvatarPath,
-                size = 28.dp,
-                prominent = false,
-            )
+        if (!isUser && uiPreferences.showCompanionAvatars) {
+            if (showCompanionAvatar) {
+                CompanionAvatar(
+                    name = companionName,
+                    avatarPath = companionAvatarPath,
+                    size = 28.dp,
+                    prominent = false,
+                )
+            } else {
+                Spacer(Modifier.width(36.dp))
+            }
             Spacer(Modifier.width(8.dp))
         }
         Surface(
-            shape = if (isUser) {
-                RoundedCornerShape(20.dp, 20.dp, 5.dp, 20.dp)
-            } else {
-                RoundedCornerShape(5.dp, 20.dp, 20.dp, 20.dp)
-            },
+            shape = chatBubbleShape(uiPreferences.bubbleStyle, isUser),
             color = if (isUser) {
                 MaterialTheme.colorScheme.primary
             } else {
@@ -481,7 +576,9 @@ private fun MessageBubble(
                 MaterialTheme.colorScheme.onSurface
             },
             tonalElevation = if (isUser) 0.dp else 1.dp,
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.82f else 0.88f),
+            modifier = Modifier.fillMaxWidth(
+                chatBubbleWidthFraction(uiPreferences.bubbleStyle, isUser),
+            ),
         ) {
             SelectionContainer {
                 Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
@@ -517,6 +614,14 @@ private fun MessageBubble(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    if (message.status == MessageStatus.PENDING) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "等待发送",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f),
+                        )
+                    }
                 }
             }
         }
@@ -531,16 +636,17 @@ private fun Composer(
     canSend: Boolean,
     hasApiKey: Boolean,
     isConversationReady: Boolean,
+    queueFull: Boolean,
     onInputChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
-    val sendEnabled = canSend && !isStreaming && input.isNotBlank()
+    val sendEnabled = canSend && input.isNotBlank()
     val actionColor by animateColorAsState(
-        targetValue = when {
-            isStreaming -> MaterialTheme.colorScheme.surfaceVariant
-            sendEnabled -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.surfaceVariant
+        targetValue = if (sendEnabled) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
         },
         animationSpec = tween(durationMillis = 180),
         label = "composer-action-color",
@@ -564,6 +670,7 @@ private fun Composer(
                         when {
                             !hasApiKey -> "请先完成连接"
                             !isConversationReady -> "正在准备本地聊天…"
+                            queueFull -> "已排队 3 条，等林回复后可继续"
                             else -> "和${companionName}说点什么"
                         },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -581,41 +688,42 @@ private fun Composer(
                     unfocusedIndicatorColor = Color.Transparent,
                 ),
             )
+            if (isStreaming) {
+                IconButton(
+                    onClick = onStop,
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Icon(
+                        Icons.Rounded.Stop,
+                        contentDescription = "停止生成",
+                        modifier = Modifier.size(19.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            }
             IconButton(
-                onClick = {
-                    if (isStreaming) onStop() else if (sendEnabled) onSend()
-                },
-                enabled = isStreaming || sendEnabled,
+                onClick = onSend,
+                enabled = sendEnabled,
                 modifier = Modifier
                     .padding(bottom = 4.dp)
                     .size(44.dp)
                     .clip(CircleShape)
                     .background(actionColor),
             ) {
-                AnimatedContent(
-                    targetState = isStreaming,
-                    transitionSpec = {
-                        (fadeIn(tween(120)) + scaleIn(tween(150), initialScale = 0.7f))
-                            .togetherWith(
-                                fadeOut(tween(100)) + scaleOut(tween(120), targetScale = 0.7f),
-                            )
+                Icon(
+                    Icons.Rounded.ArrowUpward,
+                    contentDescription = "发送",
+                    tint = if (sendEnabled) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    label = "composer-action",
-                ) { streaming ->
-                    Icon(
-                        imageVector = if (streaming) {
-                            Icons.Rounded.Stop
-                        } else {
-                            Icons.Rounded.ArrowUpward
-                        },
-                        contentDescription = if (streaming) "停止生成" else "发送",
-                        tint = when {
-                            streaming -> MaterialTheme.colorScheme.onSurfaceVariant
-                            sendEnabled -> MaterialTheme.colorScheme.onPrimary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
+                )
             }
         }
     }

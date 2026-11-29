@@ -1,5 +1,6 @@
 package com.xinyu.companion.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -8,10 +9,14 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -27,19 +32,31 @@ import com.xinyu.companion.ui.perception.PerceptionScreen
 import com.xinyu.companion.ui.perception.PerceptionViewModel
 import com.xinyu.companion.ui.reminder.ReminderScreen
 import com.xinyu.companion.ui.reminder.ReminderViewModel
-import com.xinyu.companion.ui.settings.SettingsScreen
+import com.xinyu.companion.ui.settings.AppearanceScreen
+import com.xinyu.companion.ui.settings.SettingsHomeScreen
+import com.xinyu.companion.ui.settings.SettingsSection
+import com.xinyu.companion.ui.settings.SettingsSectionScreen
 import com.xinyu.companion.ui.settings.SettingsViewModel
+import com.xinyu.companion.domain.settings.UiPreferences
+import com.xinyu.companion.ui.chat.ChatDrawer
+import kotlinx.coroutines.launch
 
 private object AppRoute {
     const val CHAT = "chat"
     const val SETTINGS = "settings"
+    const val SETTINGS_MODEL = "settings/model"
+    const val SETTINGS_COMPANION = "settings/companion"
+    const val SETTINGS_STYLE = "settings/style"
+    const val SETTINGS_PRIVACY = "settings/privacy"
+    const val SETTINGS_ABOUT = "settings/about"
+    const val APPEARANCE = "appearance"
     const val MEMORY = "memory"
     const val PERCEPTION = "perception"
     const val REMINDERS = "reminders"
 }
 
 @Composable
-fun MainApp() {
+fun MainApp(uiPreferences: UiPreferences = UiPreferences()) {
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -99,6 +116,7 @@ fun MainApp() {
     ) {
         composable(AppRoute.CHAT) {
             ChatDestination(
+                uiPreferences = uiPreferences,
                 onOpenSettings = {
                     navController.navigate(AppRoute.SETTINGS) {
                         launchSingleTop = true
@@ -109,7 +127,7 @@ fun MainApp() {
 
         composable(AppRoute.SETTINGS) {
             val state by settingsViewModel.uiState.collectAsStateWithLifecycle()
-            SettingsScreen(
+            SettingsHomeScreen(
                 state = state,
                 onBack = {
                     if (state.hasApiKey) {
@@ -121,13 +139,18 @@ fun MainApp() {
                         }
                     }
                 },
-                onKeyChange = settingsViewModel::updateProviderKey,
-                onModelChange = settingsViewModel::updateProviderModel,
-                onTestAndSave = settingsViewModel::testAndSaveProvider,
-                onStyleChange = settingsViewModel::saveConversationStyle,
-                autoMemoryEnabled = state.autoMemoryEnabled,
-                memoryCount = state.memoryCount,
-                onAutoMemoryChange = settingsViewModel::setAutoMemoryEnabled,
+                onOpenModel = {
+                    navController.navigate(AppRoute.SETTINGS_MODEL) { launchSingleTop = true }
+                },
+                onOpenCompanion = {
+                    navController.navigate(AppRoute.SETTINGS_COMPANION) { launchSingleTop = true }
+                },
+                onOpenAppearance = {
+                    navController.navigate(AppRoute.APPEARANCE) { launchSingleTop = true }
+                },
+                onOpenStyle = {
+                    navController.navigate(AppRoute.SETTINGS_STYLE) { launchSingleTop = true }
+                },
                 onOpenMemory = {
                     navController.navigate(AppRoute.MEMORY) { launchSingleTop = true }
                 },
@@ -137,12 +160,65 @@ fun MainApp() {
                 onOpenReminders = {
                     navController.navigate(AppRoute.REMINDERS) { launchSingleTop = true }
                 },
-                onClearApiKey = settingsViewModel::clearApiKey,
-                onClearChatMessages = settingsViewModel::clearChatMessages,
-                onCompanionNameChange = settingsViewModel::updateCompanionNameDraft,
-                onSaveCompanionName = settingsViewModel::saveCompanionName,
-                onPickCompanionAvatar = settingsViewModel::updateCompanionAvatar,
-                onResetCompanionAvatar = settingsViewModel::resetCompanionAvatar,
+                onOpenPrivacy = {
+                    navController.navigate(AppRoute.SETTINGS_PRIVACY) { launchSingleTop = true }
+                },
+                onOpenAbout = {
+                    navController.navigate(AppRoute.SETTINGS_ABOUT) { launchSingleTop = true }
+                },
+            )
+        }
+
+        composable(AppRoute.SETTINGS_MODEL) {
+            SettingsSectionDestination(
+                section = SettingsSection.MODEL,
+                state = settingsState,
+                viewModel = settingsViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(AppRoute.SETTINGS_COMPANION) {
+            SettingsSectionDestination(
+                section = SettingsSection.COMPANION,
+                state = settingsState,
+                viewModel = settingsViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(AppRoute.SETTINGS_STYLE) {
+            SettingsSectionDestination(
+                section = SettingsSection.STYLE,
+                state = settingsState,
+                viewModel = settingsViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(AppRoute.SETTINGS_PRIVACY) {
+            SettingsSectionDestination(
+                section = SettingsSection.PRIVACY,
+                state = settingsState,
+                viewModel = settingsViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(AppRoute.SETTINGS_ABOUT) {
+            SettingsSectionDestination(
+                section = SettingsSection.ABOUT,
+                state = settingsState,
+                viewModel = settingsViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable(AppRoute.APPEARANCE) {
+            AppearanceScreen(
+                preferences = uiPreferences,
+                onPreferencesChange = settingsViewModel::saveUiPreferences,
+                onBack = { navController.popBackStack() },
             )
         }
 
@@ -161,25 +237,78 @@ fun MainApp() {
 }
 
 @Composable
+private fun SettingsSectionDestination(
+    section: SettingsSection,
+    state: com.xinyu.companion.ui.settings.SettingsUiState,
+    viewModel: SettingsViewModel,
+    onBack: () -> Unit,
+) {
+    SettingsSectionScreen(
+        section = section,
+        state = state,
+        onBack = onBack,
+        onKeyChange = viewModel::updateProviderKey,
+        onModelChange = viewModel::updateProviderModel,
+        onTestAndSave = viewModel::testAndSaveProvider,
+        onStyleChange = viewModel::saveConversationStyle,
+        onClearApiKey = viewModel::clearApiKey,
+        onClearChatMessages = viewModel::clearChatMessages,
+        onCompanionNameChange = viewModel::updateCompanionNameDraft,
+        onSaveCompanionName = viewModel::saveCompanionName,
+        onPickCompanionAvatar = viewModel::updateCompanionAvatar,
+        onResetCompanionAvatar = viewModel::resetCompanionAvatar,
+    )
+}
+
+@Composable
 private fun ChatDestination(
+    uiPreferences: UiPreferences,
     onOpenSettings: () -> Unit,
     viewModel: ChatViewModel = hiltViewModel(),
 ) {
     val chatState by viewModel.uiState.collectAsStateWithLifecycle()
-    ChatScreen(
-        state = chatState,
-        companionName = chatState.companionName,
-        companionAvatarPath = chatState.companionAvatarPath,
-        onInputChange = viewModel::updateInput,
-        onSend = viewModel::send,
-        onStop = viewModel::stop,
-        onRetry = viewModel::retry,
-        onOpenSettings = onOpenSettings,
-        onSearchQueryChange = viewModel::updateSearchQuery,
-        onConfirmSearch = viewModel::confirmSearchAndSend,
-        onSendWithoutSearch = viewModel::sendWithoutSearch,
-        onDismissSearchConfirmation = viewModel::dismissSearchConfirmation,
-    )
+    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val coroutineScope = rememberCoroutineScope()
+
+    BackHandler(enabled = drawerState.isOpen) {
+        coroutineScope.launch { drawerState.close() }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ChatDrawer(
+                companionName = chatState.companionName,
+                onOpenCurrentChat = {
+                    coroutineScope.launch { drawerState.close() }
+                },
+                onOpenSettings = {
+                    coroutineScope.launch {
+                        drawerState.close()
+                        onOpenSettings()
+                    }
+                },
+            )
+        },
+    ) {
+        ChatScreen(
+            state = chatState,
+            companionName = chatState.companionName,
+            companionAvatarPath = chatState.companionAvatarPath,
+            onInputChange = viewModel::updateInput,
+            onSend = viewModel::send,
+            onStop = viewModel::stop,
+            onRetry = viewModel::retry,
+            onOpenDrawer = {
+                coroutineScope.launch { drawerState.open() }
+            },
+            onSearchQueryChange = viewModel::updateSearchQuery,
+            onConfirmSearch = viewModel::confirmSearchAndSend,
+            onSendWithoutSearch = viewModel::sendWithoutSearch,
+            onDismissSearchConfirmation = viewModel::dismissSearchConfirmation,
+            uiPreferences = uiPreferences,
+        )
+    }
 }
 
 @Composable

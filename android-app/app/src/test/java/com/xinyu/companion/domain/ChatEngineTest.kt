@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -191,22 +192,53 @@ class ChatEngineTest {
     }
 
     @Test
-    fun `stop interrupts response and blocks a concurrent second send`() = runTest(dispatcher) {
+    fun `messages sent during generation are queued and processed in order`() =
+        runTest(dispatcher) {
         val store = FakeStore()
         val waitingEvents = MutableSharedFlow<GenerationEvent>()
-        val provider = FakeProvider(waitingEvents)
+        val provider = FakeProvider(
+            waitingEvents.take(2),
+            flowOf(GenerationEvent.Delta("第二条回复"), GenerationEvent.Completed),
+        )
         val engine = engine(store, provider)
 
         assertThat(engine.send("c1", CompanionProfile(), "慢慢说")).isTrue()
         runCurrent()
         assertThat(engine.state.value.isStreaming).isTrue()
-        assertThat(engine.send("c1", CompanionProfile(), "重复发送")).isFalse()
+        assertThat(engine.send("c1", CompanionProfile(), "排队发送")).isTrue()
+        assertThat(engine.state.value.queuedMessages.map { it.text })
+            .containsExactly("排队发送")
+
+        waitingEvents.emit(GenerationEvent.Delta("第一条回复"))
+        waitingEvents.emit(GenerationEvent.Completed)
+        advanceUntilIdle()
+
+        assertThat(store.messages.value.count { it.role == MessageRole.USER }).isEqualTo(2)
+        assertThat(store.messages.value.last().content).isEqualTo("第二条回复")
+        assertThat(engine.state.value.queuedMessages).isEmpty()
+        assertThat(engine.state.value.isStreaming).isFalse()
+    }
+
+    @Test
+    fun `queued messages are capped at three and stop clears them`() = runTest(dispatcher) {
+        val store = FakeStore()
+        val waitingEvents = MutableSharedFlow<GenerationEvent>()
+        val engine = engine(store, FakeProvider(waitingEvents))
+
+        assertThat(engine.send("c1", CompanionProfile(), "第一条")).isTrue()
+        runCurrent()
+        assertThat(engine.send("c1", CompanionProfile(), "排队一")).isTrue()
+        assertThat(engine.send("c1", CompanionProfile(), "排队二")).isTrue()
+        assertThat(engine.send("c1", CompanionProfile(), "排队三")).isTrue()
+        assertThat(engine.send("c1", CompanionProfile(), "排队四")).isFalse()
+        assertThat(engine.state.value.queuedMessages).hasSize(3)
 
         engine.stop()
         advanceUntilIdle()
 
         assertThat(store.messages.value.count { it.role == MessageRole.USER }).isEqualTo(1)
         assertThat(store.messages.value.last().status).isEqualTo(MessageStatus.INTERRUPTED)
+        assertThat(engine.state.value.queuedMessages).isEmpty()
         assertThat(engine.state.value.isStreaming).isFalse()
         assertThat(engine.state.value.error).isNull()
     }

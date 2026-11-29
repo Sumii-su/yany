@@ -6,6 +6,8 @@ import com.xinyu.companion.domain.ChatEngine
 import com.xinyu.companion.domain.ChatMessage
 import com.xinyu.companion.domain.CompanionProfile
 import com.xinyu.companion.domain.ConversationIds
+import com.xinyu.companion.domain.MessageRole
+import com.xinyu.companion.domain.MessageStatus
 import com.xinyu.companion.domain.coroutines.IoDispatcher
 import com.xinyu.companion.domain.memory.MemoryWorkCoordinator
 import com.xinyu.companion.domain.perception.PerceptionQueryPolicy
@@ -38,6 +40,8 @@ data class ChatUiState(
     val searchConfirmation: SearchConfirmationUiState? = null,
     val companionName: String = CompanionProfile.DEFAULT_NAME,
     val companionAvatarPath: String? = null,
+    val queuedMessageCount: Int = 0,
+    val composerNotice: String? = null,
 )
 
 data class SearchConfirmationUiState(
@@ -51,6 +55,7 @@ private data class InteractionState(
     val conversationReady: Boolean = false,
     val conversationError: String? = null,
     val searchConfirmation: SearchConfirmationUiState? = null,
+    val composerNotice: String? = null,
 )
 
 @HiltViewModel
@@ -72,8 +77,19 @@ class ChatViewModel @Inject constructor(
         apiSettingsStore.configured,
         companionProfileStore.profile,
     ) { messages, local, engine, hasApiKey, companion ->
+        val queuedMessages = engine.queuedMessages.mapIndexed { index, queued ->
+            ChatMessage(
+                id = "queued-${queued.id}",
+                conversationId = ConversationIds.DEFAULT,
+                role = MessageRole.USER,
+                sequence = Long.MAX_VALUE - engine.queuedMessages.size + index,
+                content = queued.text,
+                status = MessageStatus.PENDING,
+                createdAt = queued.createdAt,
+            )
+        }
         ChatUiState(
-            messages = messages,
+            messages = messages + queuedMessages,
             input = local.input,
             isStreaming = engine.isStreaming,
             error = engine.error ?: local.conversationError,
@@ -85,6 +101,10 @@ class ChatViewModel @Inject constructor(
             searchConfirmation = local.searchConfirmation,
             companionName = companion.displayName,
             companionAvatarPath = companion.avatarPath,
+            queuedMessageCount = engine.queuedMessages.size,
+            composerNotice = local.composerNotice.takeIf {
+                engine.queuedMessages.size >= ChatEngine.MAX_QUEUED_MESSAGES
+            },
         )
     }.stateIn(
         scope = viewModelScope,
@@ -129,6 +149,7 @@ class ChatViewModel @Inject constructor(
             it.copy(
                 input = value,
                 searchConfirmation = null,
+                composerNotice = null,
             )
         }
     }
@@ -136,7 +157,7 @@ class ChatViewModel @Inject constructor(
     fun send() {
         if (!apiSettingsStore.configured.value || !interaction.value.conversationReady) return
         val text = interaction.value.input
-        if (text.isBlank() || chatEngine.state.value.isStreaming) return
+        if (text.isBlank()) return
         chatEngine.clearError()
         if (needsSearchConfirmation(text)) {
             val query = PerceptionQueryPolicy.suggestedSearchQuery(text) ?: return
@@ -223,6 +244,14 @@ class ChatViewModel @Inject constructor(
                 it.copy(
                     input = "",
                     searchConfirmation = null,
+                    composerNotice = null,
+                )
+            }
+        } else {
+            interaction.update {
+                it.copy(
+                    composerNotice =
+                        "思考期间最多排队 ${ChatEngine.MAX_QUEUED_MESSAGES} 条，等林回复后再继续",
                 )
             }
         }

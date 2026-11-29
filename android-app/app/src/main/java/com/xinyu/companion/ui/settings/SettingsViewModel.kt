@@ -18,6 +18,8 @@ import com.xinyu.companion.domain.repository.ChatConversationStore
 import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.CompanionProfileStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
+import com.xinyu.companion.domain.settings.UiPreferences
+import com.xinyu.companion.domain.settings.UiSettingsStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
@@ -55,6 +57,7 @@ class SettingsViewModel @Inject constructor(
     private val conversationStore: ChatConversationStore,
     private val memoryStore: MemoryStore,
     private val memorySettingsStore: MemorySettingsStore,
+    private val uiSettingsStore: UiSettingsStore,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     private val draft = MutableStateFlow(SettingsDraftState())
@@ -64,7 +67,8 @@ class SettingsViewModel @Inject constructor(
         companionProfileStore.profile,
         memorySettingsStore.autoMemoryEnabled,
         memoryStore.observeMemories(CompanionProfile.MAIN_COMPANION_ID).map { it.size },
-    ) { currentDraft, profile, autoMemoryEnabled, memoryCount ->
+        uiSettingsStore.settings,
+    ) { currentDraft, profile, autoMemoryEnabled, memoryCount, uiPreferences ->
         SettingsUiState(
             loaded = currentDraft.loaded,
             hasApiKey = currentDraft.hasApiKey,
@@ -79,6 +83,7 @@ class SettingsViewModel @Inject constructor(
             isUpdatingAvatar = currentDraft.isUpdatingAvatar,
             autoMemoryEnabled = autoMemoryEnabled,
             memoryCount = memoryCount,
+            uiPreferences = uiPreferences,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -260,6 +265,10 @@ class SettingsViewModel @Inject constructor(
                 }
             }
         }
+    }
+
+    fun saveUiPreferences(preferences: UiPreferences) {
+        uiSettingsStore.save(preferences)
     }
 
     fun clearApiKey() {

@@ -36,6 +36,12 @@ import com.xinyu.companion.domain.repository.ChatConversationStore
 import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.CompanionProfileStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
+import com.xinyu.companion.domain.settings.AppearanceMode
+import com.xinyu.companion.domain.settings.AppearancePalette
+import com.xinyu.companion.domain.settings.BubbleStyle
+import com.xinyu.companion.domain.settings.ChatTextSize
+import com.xinyu.companion.domain.settings.UiPreferences
+import com.xinyu.companion.domain.settings.UiSettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -186,6 +192,29 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `appearance preferences are persisted`() = runTest(dispatcher) {
+        val deps = dependencies(ProviderConfig(apiKey = "saved-key"))
+        val viewModel = deps.viewModel()
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        val preferences = UiPreferences(
+            appearanceMode = AppearanceMode.DARK,
+            palette = AppearancePalette.MIST_BLUE,
+            textSize = ChatTextSize.LARGE,
+            bubbleStyle = BubbleStyle.CLEAN,
+            showCompanionAvatars = false,
+            showHeaderSubtitle = false,
+        )
+        viewModel.saveUiPreferences(preferences)
+        advanceUntilIdle()
+
+        assertThat(deps.uiSettings.savedPreferences).isEqualTo(preferences)
+        assertThat(viewModel.uiState.value.uiPreferences).isEqualTo(preferences)
+        collector.cancel()
+    }
+
+    @Test
     fun `updating companion nickname and avatar persists profile and resets cleanly`() =
         runTest(dispatcher) {
             val deps = dependencies(ProviderConfig(apiKey = "saved-key"))
@@ -222,6 +251,7 @@ class SettingsViewModelTest {
         val conversationStore = FakeSettingsConversationStore()
         val memoryStore = FakeSettingsMemoryStore()
         val memorySettings = FakeSettingsMemorySettingsStore()
+        val uiSettings = FakeSettingsUiSettingsStore()
         val diagnostics = object : DiagnosticSink {
             override fun recordGeneration(
                 assistantMessageId: String,
@@ -272,6 +302,7 @@ class SettingsViewModelTest {
             conversationStore = conversationStore,
             memoryStore = memoryStore,
             memorySettings = memorySettings,
+            uiSettings = uiSettings,
         )
     }
 }
@@ -286,6 +317,7 @@ private data class SettingsTestDependencies(
     val conversationStore: FakeSettingsConversationStore,
     val memoryStore: FakeSettingsMemoryStore,
     val memorySettings: FakeSettingsMemorySettingsStore,
+    val uiSettings: FakeSettingsUiSettingsStore,
 ) {
     fun viewModel() = SettingsViewModel(
         apiSettingsStore = settings,
@@ -297,6 +329,7 @@ private data class SettingsTestDependencies(
         conversationStore = conversationStore,
         memoryStore = memoryStore,
         memorySettingsStore = memorySettings,
+        uiSettingsStore = uiSettings,
         ioDispatcher = Dispatchers.Main,
     )
 }
@@ -413,6 +446,17 @@ private class FakeSettingsMemorySettingsStore : MemorySettingsStore {
 
     override suspend fun setAutoMemoryEnabled(enabled: Boolean) {
         mutable.value = enabled
+    }
+}
+
+private class FakeSettingsUiSettingsStore : UiSettingsStore {
+    private val mutable = MutableStateFlow(UiPreferences())
+    override val settings: StateFlow<UiPreferences> = mutable
+    var savedPreferences: UiPreferences? = null
+
+    override fun save(settings: UiPreferences) {
+        savedPreferences = settings
+        mutable.value = settings
     }
 }
 

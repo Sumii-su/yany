@@ -17,7 +17,7 @@ class ChatScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun headerStatesThatContextIsSentToProvider() {
+    fun headerShowsCenteredCompanionAndStatus() {
         composeRule.setContent {
             MaterialTheme {
                 ChatScreen(
@@ -27,17 +27,14 @@ class ChatScreenTest {
                     onSend = {},
                     onStop = {},
                     onRetry = {},
-                    onOpenSettings = {},
+                    onOpenDrawer = {},
                 )
             }
         }
 
-        composeRule
-            .onNodeWithText("本地加密 · 必要上下文会发送给 DeepSeek")
-            .assertIsDisplayed()
-        composeRule
-            .onNodeWithText("私人对话 · 仅保存在本机")
-            .assertDoesNotExist()
+        composeRule.onNodeWithText("林").assertIsDisplayed()
+        composeRule.onNodeWithText("在线").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("打开抽屉").assertIsDisplayed()
     }
 
     @Test
@@ -54,7 +51,7 @@ class ChatScreenTest {
                     onSend = {},
                     onStop = {},
                     onRetry = {},
-                    onOpenSettings = {},
+                    onOpenDrawer = {},
                 )
             }
         }
@@ -79,7 +76,7 @@ class ChatScreenTest {
                     onSend = {},
                     onStop = {},
                     onRetry = {},
-                    onOpenSettings = {},
+                    onOpenDrawer = {},
                 )
             }
         }
@@ -107,7 +104,7 @@ class ChatScreenTest {
                     onSend = {},
                     onStop = {},
                     onRetry = {},
-                    onOpenSettings = {},
+                    onOpenDrawer = {},
                     onConfirmSearch = { confirmed = true },
                 )
             }

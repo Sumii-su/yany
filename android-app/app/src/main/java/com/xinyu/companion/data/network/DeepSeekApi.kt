@@ -43,7 +43,7 @@ class DeepSeekApi(
     override val capabilities: ProviderCapabilities = ProviderCapabilities(
         streaming = true,
         images = false,
-        tools = false,
+        tools = true,
         usageReporting = true,
     )
 
@@ -188,10 +188,53 @@ class DeepSeekApi(
                 add(
                     buildJsonObject {
                         put("role", turn.role)
-                        put("content", turn.content)
+                        if (turn.content.isNotEmpty() || turn.toolCalls.isEmpty()) {
+                            put("content", turn.content)
+                        }
+                        turn.toolCallId?.let { put("tool_call_id", it) }
+                        if (turn.toolCalls.isNotEmpty()) {
+                            putJsonArray("tool_calls") {
+                                turn.toolCalls.forEach { call ->
+                                    add(
+                                        buildJsonObject {
+                                            put("id", call.id)
+                                            put("type", "function")
+                                            putJsonObject("function") {
+                                                put("name", call.name)
+                                                put("arguments", call.argumentsJson)
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     },
                 )
             }
+        }
+        if (request.tools.isNotEmpty()) {
+            putJsonArray("tools") {
+                request.tools.forEach { tool ->
+                    add(
+                        buildJsonObject {
+                            put("type", "function")
+                            putJsonObject("function") {
+                                put("name", tool.id)
+                                put("description", tool.description)
+                                put(
+                                    "parameters",
+                                    runCatching {
+                                        json.parseToJsonElement(tool.inputSchemaJson)
+                                    }.getOrElse {
+                                        buildJsonObject { put("type", "object") }
+                                    },
+                                )
+                            }
+                        },
+                    )
+                }
+            }
+            put("tool_choice", "auto")
         }
         put("stream", true)
         putJsonObject("stream_options") {

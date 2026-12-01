@@ -2,6 +2,7 @@ package com.xinyu.companion.data.network
 
 import com.google.common.truth.Truth.assertThat
 import com.xinyu.companion.domain.GenerationEvent
+import com.xinyu.companion.domain.ToolCallDelta
 import org.junit.Test
 
 class DeepSeekStreamParserTest {
@@ -14,6 +15,47 @@ class DeepSeekStreamParserTest {
         )
 
         assertThat(event).isEqualTo(GenerationEvent.Delta("我在。"))
+    }
+
+    @Test
+    fun `parses streamed tool call fragments`() {
+        val first = parser.parse(
+            """
+            {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1",
+            "function":{"name":"get_weather","arguments":"{\"city\":"}}]}}]}
+            """.trimIndent(),
+        )
+        val second = parser.parse(
+            """
+            {"choices":[{"delta":{"tool_calls":[{"index":0,
+            "function":{"arguments":"\"苏州\"}"}}]}}]}
+            """.trimIndent(),
+        )
+
+        assertThat(first).isEqualTo(
+            GenerationEvent.Delta(
+                text = "",
+                toolCallDeltas = listOf(
+                    ToolCallDelta(
+                        index = 0,
+                        id = "call_1",
+                        name = "get_weather",
+                        argumentsFragment = """{"city":""",
+                    ),
+                ),
+            ),
+        )
+        assertThat(second).isEqualTo(
+            GenerationEvent.Delta(
+                text = "",
+                toolCallDeltas = listOf(
+                    ToolCallDelta(
+                        index = 0,
+                        argumentsFragment = """"苏州"}""",
+                    ),
+                ),
+            ),
+        )
     }
 
     @Test

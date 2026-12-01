@@ -435,14 +435,17 @@ internal fun CompanionProfileSection(
     profile: CompanionProfile,
     nameDraft: String,
     isUpdatingAvatar: Boolean,
+    isUpdatingBackground: Boolean = false,
     onNameChange: (String) -> Unit,
     onSaveName: () -> Unit,
     onPickAvatar: () -> Unit,
     onResetAvatar: () -> Unit,
+    onPickBackground: () -> Unit = {},
+    onResetBackground: () -> Unit = {},
 ) {
     SectionContainer(
-        title = "伴侣资料",
-        subtitle = "头像仅保存在本机应用私有目录，不会上传",
+        title = "角色资料",
+        subtitle = "头像和对话背景仅保存在本机应用私有目录，不会上传",
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -481,6 +484,35 @@ internal fun CompanionProfileSection(
                             Text("恢复默认")
                         }
                     }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = onPickBackground,
+                enabled = !isUpdatingBackground,
+                modifier = Modifier.weight(1f),
+            ) {
+                Icon(
+                    Icons.Outlined.Image,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(if (isUpdatingBackground) "处理中…" else "更换对话背景")
+            }
+            if (!profile.backgroundPath.isNullOrBlank()) {
+                TextButton(
+                    onClick = onResetBackground,
+                    enabled = !isUpdatingBackground,
+                ) {
+                    Text("恢复默认")
                 }
             }
         }

@@ -19,6 +19,12 @@ enum class MemoryScope {
     RELATIONSHIP,
 }
 
+enum class MemoryOwnerType {
+    GLOBAL,
+    COMPANION,
+    CONVERSATION,
+}
+
 enum class MemorySourceKind {
     USER_EXPLICIT,
     COMPANION_EXPLICIT,
@@ -67,6 +73,8 @@ data class ConversationSummary(
 data class LongTermMemory(
     val id: String,
     val companionId: String,
+    val ownerType: MemoryOwnerType = MemoryOwnerType.COMPANION,
+    val ownerId: String = companionId,
     val kind: MemoryKind,
     val scope: MemoryScope,
     val subject: String,
@@ -116,6 +124,7 @@ data class MemorySourceMessage(
 )
 
 data class MemoryCandidate(
+    val ownerType: MemoryOwnerType = MemoryOwnerType.COMPANION,
     val kind: MemoryKind,
     val scope: MemoryScope,
     val subject: String,

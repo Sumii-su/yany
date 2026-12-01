@@ -7,6 +7,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
+        CompanionEntity::class,
         ConversationEntity::class,
         MessageEntity::class,
         MemoryEntity::class,
@@ -17,11 +18,12 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PerceptionEventEntity::class,
         NotificationSourceEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun companionDao(): CompanionDao
+    abstract fun workspaceDao(): WorkspaceDao
     abstract fun memoryDao(): MemoryDao
     abstract fun perceptionDao(): PerceptionDao
 
@@ -343,6 +345,72 @@ abstract class AppDatabase : RoomDatabase() {
                       PRIMARY KEY(`packageName`)
                     )
                     """.trimIndent(),
+                )
+            }
+        }
+
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `companions` (
+                      `id` TEXT NOT NULL,
+                      `name` TEXT NOT NULL,
+                      `avatarPath` TEXT,
+                      `backgroundPath` TEXT,
+                      `persona` TEXT NOT NULL,
+                      `speakingStyle` TEXT NOT NULL,
+                      `boundaries` TEXT NOT NULL,
+                      `createdAt` INTEGER NOT NULL,
+                      `updatedAt` INTEGER NOT NULL,
+                      PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_companions_name` " +
+                        "ON `companions` (`name`)",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_companions_updatedAt` " +
+                        "ON `companions` (`updatedAt`)",
+                )
+                database.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `companions` (
+                      `id`, `name`, `avatarPath`, `backgroundPath`, `persona`,
+                      `speakingStyle`, `boundaries`, `createdAt`, `updatedAt`
+                    ) VALUES (
+                      'companion-linyu',
+                      '林',
+                      NULL,
+                      NULL,
+                      '温和但不黏人，敏锐但不抢着分析，有自己的判断和一点干幽默',
+                      '自然的中文口语，具体、克制，不表演温柔，不连续追问',
+                      '不声称自己有真实身体、现实经历或线下能力；用户误解时再澄清
+不把普通聊天变成心理分析，不诱导依赖，不施加情感压力
+遇到危机表达时停止普通角色扮演，优先处理现实安全
+不写露骨色情内容，亲密表达保持自然和克制',
+                      0,
+                      0
+                    )
+                    """.trimIndent(),
+                )
+                database.execSQL(
+                    "ALTER TABLE `memory_items` " +
+                        "ADD COLUMN `ownerType` TEXT NOT NULL DEFAULT 'COMPANION'",
+                )
+                database.execSQL(
+                    "ALTER TABLE `memory_items` " +
+                        "ADD COLUMN `ownerId` TEXT NOT NULL DEFAULT ''",
+                )
+                database.execSQL(
+                    "UPDATE `memory_items` " +
+                        "SET `ownerId` = `companionId` WHERE `ownerId` = ''",
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_memory_items_owner` " +
+                        "ON `memory_items` (`ownerType`, `ownerId`, `status`)",
                 )
             }
         }

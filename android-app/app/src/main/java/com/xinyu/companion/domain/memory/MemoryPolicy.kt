@@ -103,6 +103,7 @@ object MemoryPolicy {
         }
 
         return candidate.copy(
+            ownerType = ownerTypeFor(candidate.kind, sensitivity, statement),
             subject = subject,
             predicate = predicate,
             objectText = objectText.ifBlank { statement },
@@ -189,6 +190,35 @@ object MemoryPolicy {
 
     fun isLowValueStatement(statement: String): Boolean =
         lowValueStatementPatterns.any { it.containsMatchIn(statement.trim()) }
+
+    fun ownerTypeFor(
+        kind: MemoryKind,
+        sensitivity: MemorySensitivity,
+        statement: String = "",
+    ): MemoryOwnerType {
+        if (sensitivity == MemorySensitivity.SENSITIVE) return MemoryOwnerType.COMPANION
+        return when (kind) {
+            MemoryKind.BOUNDARY -> MemoryOwnerType.GLOBAL
+            MemoryKind.PREFERENCE -> if (isCommunicationPreference(statement)) {
+                MemoryOwnerType.GLOBAL
+            } else {
+                MemoryOwnerType.COMPANION
+            }
+
+            MemoryKind.FACT,
+            MemoryKind.PLAN,
+            MemoryKind.EVENT,
+            MemoryKind.RELATIONSHIP_PREFERENCE,
+            MemoryKind.SUMMARY,
+            -> MemoryOwnerType.COMPANION
+        }
+    }
+
+    private fun isCommunicationPreference(statement: String): Boolean =
+        Regex(
+            """(?:回答|回复|聊天|说话|追问|听完|打断|抢话|先听|结论|解释|安慰|建议|语气|称呼|叫我|喊我)""",
+            RegexOption.IGNORE_CASE,
+        ).containsMatchIn(statement)
 
     /**
      * Keeps old installations from injecting known junk while preserving the raw

@@ -39,6 +39,8 @@ import com.xinyu.companion.ui.settings.SettingsSectionScreen
 import com.xinyu.companion.ui.settings.SettingsViewModel
 import com.xinyu.companion.domain.settings.UiPreferences
 import com.xinyu.companion.ui.chat.ChatDrawer
+import com.xinyu.companion.ui.workspace.WorkspaceUiState
+import com.xinyu.companion.ui.workspace.WorkspaceViewModel
 import kotlinx.coroutines.launch
 
 private object AppRoute {
@@ -59,6 +61,8 @@ private object AppRoute {
 fun MainApp(uiPreferences: UiPreferences = UiPreferences()) {
     val settingsViewModel: SettingsViewModel = hiltViewModel()
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
+    val workspaceViewModel: WorkspaceViewModel = hiltViewModel()
+    val workspaceState by workspaceViewModel.uiState.collectAsStateWithLifecycle()
 
     if (!settingsState.loaded) {
         Box(
@@ -117,6 +121,11 @@ fun MainApp(uiPreferences: UiPreferences = UiPreferences()) {
         composable(AppRoute.CHAT) {
             ChatDestination(
                 uiPreferences = uiPreferences,
+                workspaceState = workspaceState,
+                onSelectCompanion = workspaceViewModel::selectCompanion,
+                onSelectConversation = workspaceViewModel::selectConversation,
+                onCreateConversation = workspaceViewModel::createConversation,
+                onCreateCompanion = workspaceViewModel::createCompanion,
                 onOpenSettings = {
                     navController.navigate(AppRoute.SETTINGS) {
                         launchSingleTop = true
@@ -257,12 +266,19 @@ private fun SettingsSectionDestination(
         onSaveCompanionName = viewModel::saveCompanionName,
         onPickCompanionAvatar = viewModel::updateCompanionAvatar,
         onResetCompanionAvatar = viewModel::resetCompanionAvatar,
+        onPickCompanionBackground = viewModel::updateCompanionBackground,
+        onResetCompanionBackground = viewModel::resetCompanionBackground,
     )
 }
 
 @Composable
 private fun ChatDestination(
     uiPreferences: UiPreferences,
+    workspaceState: WorkspaceUiState,
+    onSelectCompanion: (String) -> Unit,
+    onSelectConversation: (String) -> Unit,
+    onCreateConversation: () -> Unit,
+    onCreateCompanion: (String) -> Unit,
     onOpenSettings: () -> Unit,
     viewModel: ChatViewModel = hiltViewModel(),
 ) {
@@ -279,6 +295,11 @@ private fun ChatDestination(
         drawerContent = {
             ChatDrawer(
                 companionName = chatState.companionName,
+                workspaceState = workspaceState,
+                onSelectCompanion = onSelectCompanion,
+                onSelectConversation = onSelectConversation,
+                onCreateConversation = onCreateConversation,
+                onCreateCompanion = onCreateCompanion,
                 onOpenCurrentChat = {
                     coroutineScope.launch { drawerState.close() }
                 },
@@ -295,6 +316,7 @@ private fun ChatDestination(
             state = chatState,
             companionName = chatState.companionName,
             companionAvatarPath = chatState.companionAvatarPath,
+            companionBackgroundPath = chatState.companionBackgroundPath,
             onInputChange = viewModel::updateInput,
             onSend = viewModel::send,
             onStop = viewModel::stop,

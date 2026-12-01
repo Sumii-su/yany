@@ -49,6 +49,10 @@ data class ConversationSummaryEntity(
             value = ["companionId", "status", "kind"],
         ),
         Index(
+            name = "index_memory_items_owner",
+            value = ["ownerType", "ownerId", "status"],
+        ),
+        Index(
             name = "index_memory_items_identity",
             value = ["scope", "subject", "predicate", "status"],
         ),
@@ -65,6 +69,8 @@ data class ConversationSummaryEntity(
 data class MemoryItemEntity(
     @PrimaryKey val id: String,
     val companionId: String,
+    val ownerType: String,
+    val ownerId: String,
     val kind: String,
     val scope: String,
     val subject: String,

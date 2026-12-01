@@ -195,6 +195,9 @@ private class FakeMemoryStore(
 
     override suspend fun discardPendingCandidates(companionId: String) = Unit
 
-    override suspend fun clearAllMemories(conversationId: String) = Unit
+    override suspend fun clearAllMemories(
+        companionId: String,
+        conversationId: String,
+    ) = Unit
 }
 

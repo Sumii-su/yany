@@ -90,6 +90,9 @@ interface MemoryStore {
 
     suspend fun discardPendingCandidates(companionId: String)
 
-    suspend fun clearAllMemories(conversationId: String)
+    suspend fun clearAllMemories(
+        companionId: String,
+        conversationId: String,
+    )
 }
 

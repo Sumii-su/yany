@@ -1,5 +1,8 @@
 package com.xinyu.companion.domain
 
+import com.xinyu.companion.domain.agent.AgentBudgets
+import com.xinyu.companion.domain.agent.AgentToolRegistry
+import com.xinyu.companion.domain.agent.AgentToolResult
 import com.xinyu.companion.domain.coroutines.ApplicationScope
 import com.xinyu.companion.domain.coroutines.IoDispatcher
 import com.xinyu.companion.domain.diagnostics.DiagnosticSink
@@ -13,6 +16,7 @@ import com.xinyu.companion.domain.provider.ChatRequest
 import com.xinyu.companion.domain.repository.ChatConversationStore
 import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.UUID
@@ -59,17 +63,16 @@ class ChatEngine @Inject constructor(
     private val perceptionContextProvider: PerceptionContextProvider,
     private val safetyPolicy: SafetyPolicy,
     private val diagnostics: DiagnosticSink,
+    private val toolRegistry: AgentToolRegistry = AgentToolRegistry(emptyList()),
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
     @ApplicationScope private val scope: CoroutineScope,
 ) {
-    private val running = AtomicBoolean(false)
-    private val dispatchLock = Any()
-    private val runSequence = AtomicLong(0)
-    private val activeRun = AtomicLong(0)
-    private var activeJob: Job? = null
+    private val runtimes = ConcurrentHashMap<String, ConversationRuntime>()
 
-    private val mutableState = MutableStateFlow(ChatEngineState())
-    val state: StateFlow<ChatEngineState> = mutableState
+    val state: StateFlow<ChatEngineState> = state(ConversationIds.DEFAULT)
+
+    fun state(conversationId: String): StateFlow<ChatEngineState> =
+        runtime(conversationId).mutableState
 
     fun send(
         conversationId: String,
@@ -79,11 +82,12 @@ class ChatEngine @Inject constructor(
     ): Boolean {
         val clean = text.trim()
         if (clean.isBlank()) return false
-        synchronized(dispatchLock) {
-            if (running.get()) {
-                val currentQueue = mutableState.value.queuedMessages
+        val runtime = runtime(conversationId)
+        synchronized(runtime.dispatchLock) {
+            if (runtime.running.get()) {
+                val currentQueue = runtime.mutableState.value.queuedMessages
                 if (currentQueue.size >= MAX_QUEUED_MESSAGES) return false
-                mutableState.update {
+                runtime.mutableState.update {
                     it.copy(
                         queuedMessages = it.queuedMessages + QueuedUserMessage(
                             text = clean,
@@ -94,14 +98,15 @@ class ChatEngine @Inject constructor(
                 return true
             }
 
-            val runId = beginRun() ?: return false
-            activeJob = scope.launch {
+            val runId = beginRun(runtime) ?: return false
+            runtime.activeJob = scope.launch {
                 execute(
                     conversationId = conversationId,
                     companion = companion,
                     prepare = { store.appendTurn(conversationId, clean) },
                     approvedSearchQuery = approvedSearchQuery,
                     runId = runId,
+                    runtime = runtime,
                 )
             }
             return true
@@ -113,30 +118,33 @@ class ChatEngine @Inject constructor(
         companion: CompanionProfile,
         approvedSearchQuery: String? = null,
     ): Boolean {
-        val assistantMessageId = mutableState.value.retryableAssistantMessageId
+        val runtime = runtime(conversationId)
+        val assistantMessageId = runtime.mutableState.value.retryableAssistantMessageId
             ?: return false
-        val runId = beginRun() ?: return false
-        activeJob = scope.launch {
+        val runId = beginRun(runtime) ?: return false
+        runtime.activeJob = scope.launch {
             execute(
                 conversationId = conversationId,
                 companion = companion,
                 prepare = { store.prepareRetry(assistantMessageId) },
                 approvedSearchQuery = approvedSearchQuery,
                 runId = runId,
+                runtime = runtime,
             )
         }
         return true
     }
 
-    fun stop() {
-        synchronized(dispatchLock) {
-            mutableState.update { it.copy(queuedMessages = emptyList()) }
+    fun stop(conversationId: String = ConversationIds.DEFAULT) {
+        val runtime = runtime(conversationId)
+        synchronized(runtime.dispatchLock) {
+            runtime.mutableState.update { it.copy(queuedMessages = emptyList()) }
         }
-        activeJob?.cancel()
+        runtime.activeJob?.cancel()
     }
 
-    fun clearError() {
-        mutableState.update {
+    fun clearError(conversationId: String = ConversationIds.DEFAULT) {
+        runtime(conversationId).mutableState.update {
             it.copy(
                 error = null,
                 retryableAssistantMessageId = null,
@@ -144,20 +152,21 @@ class ChatEngine @Inject constructor(
         }
     }
 
-    fun resetSession() {
-        stop()
-        synchronized(dispatchLock) {
-            activeJob = null
-            activeRun.set(0)
-            running.set(false)
-            mutableState.value = ChatEngineState()
+    fun resetSession(conversationId: String = ConversationIds.DEFAULT) {
+        val runtime = runtime(conversationId)
+        stop(conversationId)
+        synchronized(runtime.dispatchLock) {
+            runtime.activeJob = null
+            runtime.activeRun.set(0)
+            runtime.running.set(false)
+            runtime.mutableState.value = ChatEngineState()
         }
     }
 
-    private fun beginRun(): Long? {
-        if (!running.compareAndSet(false, true)) return null
-        val runId = runSequence.incrementAndGet()
-        activeRun.set(runId)
+    private fun beginRun(runtime: ConversationRuntime): Long? {
+        if (!runtime.running.compareAndSet(false, true)) return null
+        val runId = runtime.runSequence.incrementAndGet()
+        runtime.activeRun.set(runId)
         return runId
     }
 
@@ -167,6 +176,7 @@ class ChatEngine @Inject constructor(
         prepare: suspend () -> ChatTurn?,
         approvedSearchQuery: String?,
         runId: Long,
+        runtime: ConversationRuntime,
     ) {
         val startedAt = System.currentTimeMillis()
         var turn: ChatTurn? = null
@@ -187,7 +197,7 @@ class ChatEngine @Inject constructor(
 
             turn = prepare() ?: throw ChatEngineException("找不到可重试的对话")
             val safety = safetyPolicy.assess(turn.user.content)
-            mutableState.update {
+            runtime.mutableState.update {
                 it.copy(
                     isStreaming = true,
                     error = null,
@@ -219,7 +229,7 @@ class ChatEngine @Inject constructor(
                     notes = listOf("本轮环境信息读取失败，不要声称查看过实时信息"),
                 )
             }
-            mutableState.update {
+            runtime.mutableState.update {
                 it.copy(liveContextLabel = perceptionStatus(perceptionContext))
             }
             val memoryContext = memoryContextProvider.build(
@@ -237,27 +247,90 @@ class ChatEngine @Inject constructor(
                 perceptionContext = perceptionContext,
             )
 
-            provider.stream(
-                ChatRequest(
-                    context = context,
-                    config = config,
-                    conversationStyle = conversationStyle,
-                ),
-            ).collect { event ->
-                snapshot = snapshot.reduce(event)
-                if (event is GenerationEvent.Delta) {
-                    if (System.currentTimeMillis() - lastSavedAt >= SAVE_INTERVAL_MS &&
-                        snapshot.text != lastSavedText
-                    ) {
-                        store.updateMessage(
-                            id = turn.assistant.id,
-                            content = snapshot.text,
-                            status = MessageStatus.STREAMING,
-                        )
-                        lastSavedText = snapshot.text
-                        lastSavedAt = System.currentTimeMillis()
+            var workingContext = context
+            var toolRound = 0
+            var toolsUsed = 0
+            while (true) {
+                var roundSnapshot = StreamSnapshot()
+                val toolsAllowed = provider.capabilities.tools &&
+                    toolRound < AgentBudgets.MAX_TOOL_ROUNDS &&
+                    toolsUsed < AgentBudgets.MAX_TOOL_CALLS_PER_TURN
+                provider.stream(
+                    ChatRequest(
+                        context = workingContext,
+                        config = config,
+                        conversationStyle = conversationStyle,
+                        tools = if (toolsAllowed) toolRegistry.specs() else emptyList(),
+                    ),
+                ).collect { event ->
+                    roundSnapshot = roundSnapshot.reduce(event)
+                    if (event is GenerationEvent.Delta) {
+                        if (System.currentTimeMillis() - lastSavedAt >= SAVE_INTERVAL_MS &&
+                            roundSnapshot.text != lastSavedText
+                        ) {
+                            store.updateMessage(
+                                id = turn.assistant.id,
+                                content = roundSnapshot.text,
+                                status = MessageStatus.STREAMING,
+                            )
+                            lastSavedText = roundSnapshot.text
+                            lastSavedAt = System.currentTimeMillis()
+                        }
                     }
                 }
+
+                if (roundSnapshot.error != null || !roundSnapshot.completed) {
+                    snapshot = roundSnapshot
+                    break
+                }
+
+                val calls = roundSnapshot.toolCalls
+                if (!toolsAllowed || calls.isEmpty()) {
+                    snapshot = roundSnapshot
+                    break
+                }
+
+                workingContext = workingContext + ContextTurn(
+                    id = "tool-call-$toolRound",
+                    role = "assistant",
+                    content = roundSnapshot.text,
+                    sequence = (workingContext.maxOfOrNull(ContextTurn::sequence) ?: 0L) + 1,
+                    toolCalls = calls,
+                )
+                val remainingBudget =
+                    (AgentBudgets.MAX_TOOL_CALLS_PER_TURN - toolsUsed).coerceAtLeast(0)
+                calls.forEachIndexed { index, call ->
+                    runtime.mutableState.update {
+                        it.copy(liveContextLabel = "正在使用 ${call.name}")
+                    }
+                    val result = if (index < remainingBudget) {
+                        toolRegistry.execute(call)
+                    } else {
+                        AgentToolResult(
+                            callId = call.id,
+                            toolId = call.name,
+                            ok = false,
+                            content = "Tool call budget exhausted for this turn.",
+                            errorCode = "tool_budget_exhausted",
+                        )
+                    }
+                    workingContext = workingContext + ContextTurn(
+                        id = "tool-result-$toolRound-$index",
+                        role = "tool",
+                        content = result.asPromptObservation()
+                            .take(AgentBudgets.MAX_TOOL_RESULT_CHARS),
+                        sequence = workingContext.maxOf(ContextTurn::sequence) + 1,
+                        toolCallId = result.callId,
+                    )
+                    runtime.mutableState.update {
+                        it.copy(
+                            liveContextLabel = result.displayText
+                                ?: if (result.ok) "已完成 ${call.name}" else "工具没有成功",
+                        )
+                    }
+                }
+                toolsUsed += calls.size.coerceAtMost(remainingBudget)
+                toolRound += 1
             }
 
             if (snapshot.error == null && !snapshot.completed) {
@@ -332,9 +405,9 @@ class ChatEngine @Inject constructor(
                     )
                 }
             }
-            if (activeRun.compareAndSet(runId, 0)) {
-                synchronized(dispatchLock) {
-                    mutableState.update {
+            if (runtime.activeRun.compareAndSet(runId, 0)) {
+                synchronized(runtime.dispatchLock) {
+                    runtime.mutableState.update {
                         it.copy(
                             isStreaming = false,
                             error = persistenceError
@@ -352,11 +425,12 @@ class ChatEngine @Inject constructor(
                                 },
                         )
                     }
-                    activeJob = null
-                    running.set(false)
+                    runtime.activeJob = null
+                    runtime.running.set(false)
                     dispatchNextQueuedLocked(
                         conversationId = conversationId,
                         companion = companion,
+                        runtime = runtime,
                     )
                 }
                 if (finalStatus == MessageStatus.COMPLETED) {
@@ -369,11 +443,12 @@ class ChatEngine @Inject constructor(
     private fun dispatchNextQueuedLocked(
         conversationId: String,
         companion: CompanionProfile,
+        runtime: ConversationRuntime,
     ) {
-        if (running.get()) return
-        val next = mutableState.value.queuedMessages.firstOrNull() ?: return
-        val runId = beginRun() ?: return
-        activeJob = scope.launch {
+        if (runtime.running.get()) return
+        val next = runtime.mutableState.value.queuedMessages.firstOrNull() ?: return
+        val runId = beginRun(runtime) ?: return
+        runtime.activeJob = scope.launch {
             execute(
                 conversationId = conversationId,
                 companion = companion,
@@ -381,7 +456,7 @@ class ChatEngine @Inject constructor(
                     val turn = runCatching {
                         store.appendTurn(conversationId, next.text)
                     }.getOrElse { error ->
-                        mutableState.update { state ->
+                        runtime.mutableState.update { state ->
                             state.copy(
                                 queuedMessages = state.queuedMessages.filterNot {
                                     it.id == next.id
@@ -391,7 +466,7 @@ class ChatEngine @Inject constructor(
                         }
                         throw error
                     }
-                    mutableState.update { state ->
+                    runtime.mutableState.update { state ->
                         state.copy(
                             queuedMessages = state.queuedMessages.filterNot {
                                 it.id == next.id
@@ -402,8 +477,21 @@ class ChatEngine @Inject constructor(
                 },
                 approvedSearchQuery = next.approvedSearchQuery,
                 runId = runId,
+                runtime = runtime,
             )
         }
+    }
+
+    private fun runtime(conversationId: String): ConversationRuntime =
+        runtimes.getOrPut(conversationId) { ConversationRuntime() }
+
+    private class ConversationRuntime {
+        val running = AtomicBoolean(false)
+        val dispatchLock = Any()
+        val runSequence = AtomicLong(0)
+        val activeRun = AtomicLong(0)
+        var activeJob: Job? = null
+        val mutableState = MutableStateFlow(ChatEngineState())
     }
 
     companion object {

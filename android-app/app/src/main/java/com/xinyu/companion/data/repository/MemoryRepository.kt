@@ -17,6 +17,7 @@ import com.xinyu.companion.domain.memory.MemoryJob
 import com.xinyu.companion.domain.memory.MemoryJobInput
 import com.xinyu.companion.domain.memory.MemoryJobStatus
 import com.xinyu.companion.domain.memory.MemoryKind
+import com.xinyu.companion.domain.memory.MemoryOwnerType
 import com.xinyu.companion.domain.memory.MemoryPolicy
 import com.xinyu.companion.domain.memory.MemoryQueryTokenizer
 import com.xinyu.companion.domain.memory.MemoryScope
@@ -43,6 +44,7 @@ class MemoryRepository @Inject constructor(
 ) : MemoryStore {
     private val database by lazy { databaseProvider.get() }
     private val dao by lazy { database.memoryDao() }
+    private val workspaceDao by lazy { database.workspaceDao() }
     private val ftsMutex = Mutex()
 
     @Volatile
@@ -238,6 +240,12 @@ class MemoryRepository @Inject constructor(
                     val memory = MemoryItemEntity(
                         id = memoryId,
                         companionId = job.companionId,
+                        ownerType = candidate.ownerType.name,
+                        ownerId = ownerIdFor(
+                            candidate.ownerType,
+                            job.companionId,
+                            conversationId,
+                        ),
                         kind = candidate.kind.name,
                         scope = candidate.scope.name,
                         subject = candidate.subject,
@@ -353,6 +361,16 @@ class MemoryRepository @Inject constructor(
         val memory = MemoryItemEntity(
             id = UUID.randomUUID().toString(),
             companionId = input.companionId,
+            ownerType = MemoryPolicy.ownerTypeFor(
+                input.kind,
+                MemorySensitivity.NORMAL,
+                statement,
+            ).name,
+            ownerId = ownerIdFor(
+                MemoryPolicy.ownerTypeFor(input.kind, MemorySensitivity.NORMAL, statement),
+                input.companionId,
+                conversationId = null,
+            ),
             kind = input.kind.name,
             scope = MemoryScope.USER.name,
             subject = "user",
@@ -457,29 +475,38 @@ class MemoryRepository @Inject constructor(
         }
     }
 
-    override suspend fun clearAllMemories(conversationId: String) {
+    override suspend fun clearAllMemories(
+        companionId: String,
+        conversationId: String,
+    ) {
         ensureFtsReady()
         database.withTransaction {
             val now = System.currentTimeMillis()
-            val latestSequence = dao.latestCompletedSequence(conversationId)
-            dao.deleteAllMemories()
-            dao.deleteAllSummaries()
-            dao.deleteAllJobs()
-            if (ftsEnabled) {
-                database.openHelper.writableDatabase.execSQL("DELETE FROM memory_items_fts")
+            val conversationIds = workspaceDao.getConversationIdsForCompanion(companionId)
+                .ifEmpty { listOf(conversationId) }
+            val checkpoints = conversationIds.associateWith { id ->
+                dao.latestCompletedSequence(id)
             }
-            if (latestSequence != null) {
+            val visibleIds = dao.getVisibleMemoryIds(companionId)
+            dao.deleteVisibleMemories(companionId)
+            dao.deleteSummariesForCompanion(companionId)
+            dao.deleteJobsForCompanion(companionId)
+            if (ftsEnabled) {
+                visibleIds.forEach(::removeMemoryIndex)
+            }
+            checkpoints.forEach { (id, latestSequence) ->
+                if (latestSequence == null) return@forEach
                 val checkpointContent = ""
                 dao.insertSummary(
                     ConversationSummaryEntity(
                         id = UUID.randomUUID().toString(),
-                        conversationId = conversationId,
+                        conversationId = id,
                         startSequence = latestSequence,
                         endSequence = latestSequence,
                         periodStart = now,
                         periodEnd = now,
                         content = checkpointContent,
-                        contentHash = sha256("checkpoint|$conversationId|$latestSequence|$now"),
+                        contentHash = sha256("checkpoint|$id|$latestSequence|$now"),
                         status = "CHECKPOINT",
                         createdAt = now,
                         updatedAt = now,
@@ -644,6 +671,8 @@ private fun MemoryJobEntity.toDomain() = MemoryJob(
 private fun MemoryItemEntity.toDomain() = LongTermMemory(
     id = id,
     companionId = companionId,
+    ownerType = ownerType.toEnum(MemoryOwnerType.COMPANION),
+    ownerId = ownerId,
     kind = kind.toEnum(MemoryKind.FACT),
     scope = scope.toEnum(MemoryScope.USER),
     subject = subject,
@@ -668,4 +697,14 @@ private fun MemoryItemEntity.toDomain() = LongTermMemory(
 
 private inline fun <reified T : Enum<T>> String.toEnum(default: T): T =
     runCatching { enumValueOf<T>(this) }.getOrDefault(default)
+
+private fun ownerIdFor(
+    ownerType: MemoryOwnerType,
+    companionId: String,
+    conversationId: String?,
+): String = when (ownerType) {
+    MemoryOwnerType.GLOBAL -> "global-user"
+    MemoryOwnerType.COMPANION -> companionId
+    MemoryOwnerType.CONVERSATION -> conversationId ?: companionId
+}
 

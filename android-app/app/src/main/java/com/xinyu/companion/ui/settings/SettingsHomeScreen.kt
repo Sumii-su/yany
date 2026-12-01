@@ -120,7 +120,7 @@ fun SettingsHomeScreen(
                     ),
                     SettingsMenuEntry(
                         icon = Icons.Outlined.Face,
-                        title = "伴侣资料",
+                        title = "角色资料",
                         detail = state.companionProfile.displayName,
                         onClick = onOpenCompanion,
                     ),

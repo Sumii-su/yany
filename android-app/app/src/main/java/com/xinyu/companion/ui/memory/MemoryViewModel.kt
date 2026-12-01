@@ -3,7 +3,6 @@ package com.xinyu.companion.ui.memory
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xinyu.companion.domain.CompanionProfile
-import com.xinyu.companion.domain.ConversationIds
 import com.xinyu.companion.domain.coroutines.IoDispatcher
 import com.xinyu.companion.domain.memory.ConversationSummary
 import com.xinyu.companion.domain.memory.LongTermMemory
@@ -14,13 +13,17 @@ import com.xinyu.companion.domain.memory.MemoryPolicy
 import com.xinyu.companion.domain.memory.MemorySettingsStore
 import com.xinyu.companion.domain.memory.MemoryStore
 import com.xinyu.companion.domain.memory.MemoryWorkCoordinator
+import com.xinyu.companion.domain.workspace.WorkspaceSelectionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -50,30 +53,47 @@ private data class MemoryContent(
 )
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class MemoryViewModel @Inject constructor(
     private val store: MemoryStore,
     private val settings: MemorySettingsStore,
     private val coordinator: MemoryWorkCoordinator,
     private val companionProfileStore: com.xinyu.companion.domain.settings.CompanionProfileStore,
+    private val selectionStore: WorkspaceSelectionStore,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     private val companion: CompanionProfile
         get() = companionProfileStore.profile.value
     private val feedback = MutableStateFlow(MemoryFeedback())
 
+    private val activeScope = combine(
+        companionProfileStore.profile,
+        selectionStore.selection,
+    ) { profile, selection -> profile to selection }
+
+    private val memories = activeScope.flatMapLatest { (profile, _) ->
+        store.observeMemories(profile.id)
+    }
+
+    private val conversationMemory = activeScope.flatMapLatest { (_, selection) ->
+        combine(
+            store.observeLatestSummary(selection.conversationId),
+            store.observeLatestJob(selection.conversationId),
+        ) { summary, job -> summary to job }
+    }
+
     private val content = combine(
-        store.observeMemories(CompanionProfile.MAIN_COMPANION_ID),
-        store.observeLatestSummary(ConversationIds.DEFAULT),
-        store.observeLatestJob(ConversationIds.DEFAULT),
+        memories,
+        conversationMemory,
         settings.autoMemoryEnabled,
         coordinator.isProcessing,
-    ) { memories, summary, job, autoEnabled, processing ->
+    ) { currentMemories, summaryAndJob, autoEnabled, processing ->
         MemoryContent(
             autoMemoryEnabled = autoEnabled,
             isProcessing = processing,
-            memories = memories,
-            latestSummary = summary,
-            latestJob = job,
+            memories = currentMemories,
+            latestSummary = summaryAndJob.first,
+            latestJob = summaryAndJob.second,
         )
     }
 
@@ -98,7 +118,14 @@ class MemoryViewModel @Inject constructor(
     )
 
     init {
-        coordinator.start(ConversationIds.DEFAULT, companion)
+        viewModelScope.launch {
+            companionProfileStore.load()
+        }
+        viewModelScope.launch {
+            selectionStore.selection.collectLatest { selection ->
+                coordinator.start(selection.conversationId, companion)
+            }
+        }
     }
 
     fun setAutoMemoryEnabled(enabled: Boolean) {
@@ -123,7 +150,7 @@ class MemoryViewModel @Inject constructor(
     }
 
     fun consolidateNow() {
-        coordinator.consolidateNow(ConversationIds.DEFAULT, companion)
+        coordinator.consolidateNow(selectionStore.selection.value.conversationId, companion)
         feedback.update {
             it.copy(message = "已开始整理最近的对话", error = null)
         }
@@ -223,13 +250,16 @@ class MemoryViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    store.clearAllMemories(ConversationIds.DEFAULT)
+                    store.clearAllMemories(
+                        companionId = companion.id,
+                        conversationId = selectionStore.selection.value.conversationId,
+                    )
                     settings.setAutoMemoryEnabled(false)
                 }
             }.onSuccess {
                 feedback.update {
                     it.copy(
-                        message = "记忆已清空，自动记忆已暂停；需要时会从新的对话继续整理",
+                        message = "当前角色的私有记忆已清空；跨角色共享的交流规则会保留",
                         error = null,
                     )
                 }

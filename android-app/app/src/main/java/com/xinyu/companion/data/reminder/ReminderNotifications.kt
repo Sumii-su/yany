@@ -65,10 +65,13 @@ object ReminderNotifications {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val companionName = com.xinyu.companion.data.settings
-            .SharedPreferencesCompanionProfileStore(context)
-            .load()
-            .displayName
+        val companionName = context.getSharedPreferences(
+            "xinyu_companion_profile",
+            Context.MODE_PRIVATE,
+        ).getString("companion_name", null)
+            ?.trim()
+            ?.takeIf(String::isNotBlank)
+            ?: "言语"
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_reminder_notification)
             .setContentTitle("${companionName}提醒你")

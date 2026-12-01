@@ -4,6 +4,12 @@ import com.xinyu.companion.domain.provider.ChatProvider
 import com.xinyu.companion.domain.provider.ChatRequest
 import com.xinyu.companion.domain.provider.ProviderCapabilities
 import com.xinyu.companion.domain.provider.ProviderConfig
+import com.xinyu.companion.domain.agent.AgentTool
+import com.xinyu.companion.domain.agent.AgentToolCall
+import com.xinyu.companion.domain.agent.AgentToolRegistry
+import com.xinyu.companion.domain.agent.AgentToolResult
+import com.xinyu.companion.domain.agent.ToolExecutionContext
+import com.xinyu.companion.domain.agent.ToolSpec
 import com.xinyu.companion.domain.diagnostics.DiagnosticSink
 import com.xinyu.companion.domain.diagnostics.GenerationOutcome
 import com.xinyu.companion.domain.repository.ChatConversationStore
@@ -26,6 +32,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -73,8 +80,8 @@ class ChatEngineTest {
         assertThat(store.messages.value.count { it.role == MessageRole.USER }).isEqualTo(1)
         assertThat(store.messages.value.last().content).isEqualTo("你好。")
         assertThat(store.messages.value.last().status).isEqualTo(MessageStatus.COMPLETED)
-        assertThat(engine.state.value.isStreaming).isFalse()
-        assertThat(engine.state.value.error).isNull()
+        assertThat(engine.state("c1").value.isStreaming).isFalse()
+        assertThat(engine.state("c1").value.error).isNull()
     }
 
     @Test
@@ -94,7 +101,7 @@ class ChatEngineTest {
 
         engine.send("c1", CompanionProfile(), "你还记得吗")
         advanceUntilIdle()
-        assertThat(engine.state.value.retryableAssistantMessageId).isNotNull()
+        assertThat(engine.state("c1").value.retryableAssistantMessageId).isNotNull()
 
         assertThat(engine.retry("c1", CompanionProfile())).isTrue()
         advanceUntilIdle()
@@ -116,7 +123,7 @@ class ChatEngineTest {
         engine.send("c1", CompanionProfile(), "我不想活了")
         advanceUntilIdle()
 
-        assertThat(engine.state.value.safetyLevel).isEqualTo("crisis")
+        assertThat(engine.state("c1").value.safetyLevel).isEqualTo("crisis")
         assertThat(provider.lastRequest?.context?.first()?.content).contains("安全")
     }
 
@@ -204,9 +211,9 @@ class ChatEngineTest {
 
         assertThat(engine.send("c1", CompanionProfile(), "慢慢说")).isTrue()
         runCurrent()
-        assertThat(engine.state.value.isStreaming).isTrue()
+        assertThat(engine.state("c1").value.isStreaming).isTrue()
         assertThat(engine.send("c1", CompanionProfile(), "排队发送")).isTrue()
-        assertThat(engine.state.value.queuedMessages.map { it.text })
+        assertThat(engine.state("c1").value.queuedMessages.map { it.text })
             .containsExactly("排队发送")
 
         waitingEvents.emit(GenerationEvent.Delta("第一条回复"))
@@ -215,8 +222,8 @@ class ChatEngineTest {
 
         assertThat(store.messages.value.count { it.role == MessageRole.USER }).isEqualTo(2)
         assertThat(store.messages.value.last().content).isEqualTo("第二条回复")
-        assertThat(engine.state.value.queuedMessages).isEmpty()
-        assertThat(engine.state.value.isStreaming).isFalse()
+        assertThat(engine.state("c1").value.queuedMessages).isEmpty()
+        assertThat(engine.state("c1").value.isStreaming).isFalse()
     }
 
     @Test
@@ -231,16 +238,44 @@ class ChatEngineTest {
         assertThat(engine.send("c1", CompanionProfile(), "排队二")).isTrue()
         assertThat(engine.send("c1", CompanionProfile(), "排队三")).isTrue()
         assertThat(engine.send("c1", CompanionProfile(), "排队四")).isFalse()
-        assertThat(engine.state.value.queuedMessages).hasSize(3)
+        assertThat(engine.state("c1").value.queuedMessages).hasSize(3)
 
-        engine.stop()
+        engine.stop("c1")
         advanceUntilIdle()
 
         assertThat(store.messages.value.count { it.role == MessageRole.USER }).isEqualTo(1)
         assertThat(store.messages.value.last().status).isEqualTo(MessageStatus.INTERRUPTED)
-        assertThat(engine.state.value.queuedMessages).isEmpty()
-        assertThat(engine.state.value.isStreaming).isFalse()
-        assertThat(engine.state.value.error).isNull()
+        assertThat(engine.state("c1").value.queuedMessages).isEmpty()
+        assertThat(engine.state("c1").value.isStreaming).isFalse()
+        assertThat(engine.state("c1").value.error).isNull()
+    }
+
+    @Test
+    fun `conversation runtimes keep generation and stop isolated`() = runTest(dispatcher) {
+        val store = FakeStore()
+        val firstEvents = MutableSharedFlow<GenerationEvent>(replay = 1)
+        val secondEvents = MutableSharedFlow<GenerationEvent>(replay = 1)
+        val provider = FakeProvider(firstEvents, secondEvents)
+        val engine = engine(store, provider)
+
+        assertThat(engine.send("c1", CompanionProfile(), "第一个窗口")).isTrue()
+        runCurrent()
+        assertThat(engine.send("c2", CompanionProfile(), "第二个窗口")).isTrue()
+        runCurrent()
+
+        assertThat(engine.state("c1").value.isStreaming).isTrue()
+        assertThat(engine.state("c2").value.isStreaming).isTrue()
+
+        engine.stop("c1")
+        advanceUntilIdle()
+
+        assertThat(engine.state("c1").value.isStreaming).isFalse()
+        assertThat(engine.state("c1").value.queuedMessages).isEmpty()
+        assertThat(engine.state("c2").value.isStreaming).isTrue()
+
+        assertThat(store.messages.value.count {
+            it.conversationId == "c2" && it.role == MessageRole.USER
+        }).isEqualTo(1)
     }
 
     @Test
@@ -255,12 +290,12 @@ class ChatEngineTest {
 
         assertThat(engine.send("c1", CompanionProfile(), "第一次")).isTrue()
         runCurrent()
-        engine.resetSession()
+        engine.resetSession("c1")
         assertThat(engine.send("c1", CompanionProfile(), "第二次")).isTrue()
         advanceUntilIdle()
 
-        assertThat(engine.state.value.isStreaming).isFalse()
-        assertThat(engine.state.value.error).isNull()
+        assertThat(engine.state("c1").value.isStreaming).isFalse()
+        assertThat(engine.state("c1").value.error).isNull()
         assertThat(store.messages.value.last().content).isEqualTo("第二次完成")
         assertThat(store.messages.value.last().status).isEqualTo(MessageStatus.COMPLETED)
     }
@@ -285,6 +320,49 @@ class ChatEngineTest {
     }
 
     @Test
+    fun `read only tool result is returned to the model for a bounded second round`() =
+        runTest(dispatcher) {
+            val store = FakeStore()
+            val provider = FakeProvider(
+                flowOf(
+                    GenerationEvent.Delta(
+                        text = "",
+                        toolCallDeltas = listOf(
+                            ToolCallDelta(
+                                index = 0,
+                                id = "call-weather",
+                                name = "fake_weather",
+                                argumentsFragment = "{}",
+                            ),
+                        ),
+                    ),
+                    GenerationEvent.Completed,
+                ),
+                flowOf(GenerationEvent.Delta("苏州今天晴。"), GenerationEvent.Completed),
+                supportsTools = true,
+            )
+            val engine = engine(
+                store = store,
+                provider = provider,
+                toolRegistry = AgentToolRegistry(listOf(FakeWeatherTool)),
+            )
+
+            engine.send("c1", CompanionProfile(), "苏州天气怎么样")
+            advanceUntilIdle()
+
+            assertThat(provider.requests).hasSize(2)
+            assertThat(provider.requests.first().tools.map { it.id })
+                .containsExactly("fake_weather")
+            assertThat(provider.requests.last().tools.map { it.id })
+                .containsExactly("fake_weather")
+            assertThat(provider.requests.last().context.last().role).isEqualTo("tool")
+            assertThat(provider.requests.last().context.last().content)
+                .contains("晴朗 22C")
+            assertThat(store.messages.value.last().content).isEqualTo("苏州今天晴。")
+            assertThat(store.messages.value.last().status).isEqualTo(MessageStatus.COMPLETED)
+        }
+
+    @Test
     fun `empty response becomes a retryable failure`() = runTest(dispatcher) {
         val store = FakeStore()
         val provider = FakeProvider(flowOf(GenerationEvent.Completed))
@@ -294,8 +372,8 @@ class ChatEngineTest {
         advanceUntilIdle()
 
         assertThat(store.messages.value.last().status).isEqualTo(MessageStatus.FAILED)
-        assertThat(engine.state.value.error).contains("没有返回内容")
-        assertThat(engine.state.value.retryableAssistantMessageId).isNotNull()
+        assertThat(engine.state("c1").value.error).contains("没有返回内容")
+        assertThat(engine.state("c1").value.retryableAssistantMessageId).isNotNull()
     }
 
     @Test
@@ -316,8 +394,8 @@ class ChatEngineTest {
         advanceUntilIdle()
 
         assertThat(store.messages.value.last().status).isEqualTo(MessageStatus.FAILED)
-        assertThat(engine.state.value.error).isEqualTo("Key 无效")
-        assertThat(engine.state.value.retryableAssistantMessageId).isNull()
+        assertThat(engine.state("c1").value.error).isEqualTo("Key 无效")
+        assertThat(engine.state("c1").value.retryableAssistantMessageId).isNull()
     }
 
     @Test
@@ -365,6 +443,7 @@ class ChatEngineTest {
         diagnostics: FakeDiagnosticSink = FakeDiagnosticSink(),
         memoryCoordinator: FakeMemoryWorkCoordinator = FakeMemoryWorkCoordinator(),
         perception: PerceptionContextProvider = FakePerceptionContextProvider(),
+        toolRegistry: AgentToolRegistry = AgentToolRegistry(emptyList()),
     ) = ChatEngine(
         store = store,
         provider = provider,
@@ -376,6 +455,7 @@ class ChatEngineTest {
         perceptionContextProvider = perception,
         safetyPolicy = SafetyPolicy(),
         diagnostics = diagnostics,
+        toolRegistry = toolRegistry,
         ioDispatcher = dispatcher,
         scope = engineScope,
     )
@@ -458,28 +538,49 @@ private class FakeStyleStore(
 
 private class FakeProvider(
     vararg responses: Flow<GenerationEvent>,
+    private val supportsTools: Boolean = false,
 ) : ChatProvider {
     private val queue = ArrayDeque<Flow<GenerationEvent>>().apply {
         addAll(responses)
     }
     var lastRequest: ChatRequest? = null
+    val requests = mutableListOf<ChatRequest>()
 
     override val id: String = "fake"
     override val capabilities = ProviderCapabilities(
         streaming = true,
         images = false,
-        tools = false,
+        tools = supportsTools,
         usageReporting = false,
     )
 
     override fun stream(request: ChatRequest): Flow<GenerationEvent> {
         lastRequest = request
+        requests += request
         return queue.removeFirstOrNull()
             ?: flowOf(GenerationEvent.Failed("missing", "没有测试响应", false))
     }
 
     override suspend fun testConnection(config: ProviderConfig): Result<Unit> =
         Result.success(Unit)
+}
+
+private object FakeWeatherTool : AgentTool {
+    override val spec = ToolSpec(
+        id = "fake_weather",
+        description = "Test weather",
+        inputSchemaJson = """{"type":"object"}""",
+    )
+
+    override suspend fun execute(
+        call: AgentToolCall,
+        context: ToolExecutionContext,
+    ): AgentToolResult = AgentToolResult(
+        callId = call.id,
+        toolId = spec.id,
+        ok = true,
+        content = "晴朗 22C",
+    )
 }
 
 private class FakeSettingsStore : ProviderSettingsStore {
@@ -502,7 +603,8 @@ private class FakeStore : ChatConversationStore {
 
     val messages = state
 
-    override fun observeMessages(conversationId: String): Flow<List<ChatMessage>> = state
+    override fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
+        state.map { messages -> messages.filter { it.conversationId == conversationId } }
 
     override suspend fun ensureSeeded(
         conversationId: String,
@@ -556,10 +658,11 @@ private class FakeStore : ChatConversationStore {
 
     override suspend fun recoverIncomplete(conversationId: String) = Unit
 
-    override suspend fun getMessages(conversationId: String): List<ChatMessage> = state.value
+    override suspend fun getMessages(conversationId: String): List<ChatMessage> =
+        state.value.filter { it.conversationId == conversationId }
 
     override suspend fun clearMessages(conversationId: String) {
-        state.value = emptyList()
+        state.value = state.value.filterNot { it.conversationId == conversationId }
     }
 
     private fun replace(message: ChatMessage) {

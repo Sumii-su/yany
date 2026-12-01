@@ -10,6 +10,7 @@ import com.xinyu.companion.domain.ConversationStyle
 import com.xinyu.companion.domain.GenerationEvent
 import com.xinyu.companion.domain.MessageStatus
 import com.xinyu.companion.domain.SafetyPolicy
+import com.xinyu.companion.domain.WorkspaceSelection
 import com.xinyu.companion.domain.diagnostics.DiagnosticSink
 import com.xinyu.companion.domain.diagnostics.GenerationOutcome
 import com.xinyu.companion.domain.memory.MemoryContextProvider
@@ -27,6 +28,7 @@ import com.xinyu.companion.domain.repository.ChatConversationStore
 import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.CompanionProfileStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
+import com.xinyu.companion.domain.workspace.WorkspaceSelectionStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +81,30 @@ class ChatViewModelTest {
         assertThat(viewModel.uiState.value.isConversationReady).isTrue()
         collector.cancel()
     }
+
+    @Test
+    fun `switching conversation reseeds the new window without touching the old one`() =
+        runTest(dispatcher) {
+            val dependencies = dependencies(ProviderConfig(apiKey = "saved-key"))
+            val viewModel = dependencies.viewModel()
+            val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+            advanceUntilIdle()
+
+            dependencies.selection.select(
+                WorkspaceSelection(
+                    companionId = CompanionProfile.MAIN_COMPANION_ID,
+                    conversationId = "conversation-2",
+                ),
+            )
+            advanceUntilIdle()
+
+            assertThat(dependencies.store.seedCalls).isEqualTo(2)
+            assertThat(dependencies.memoryCoordinator.startCalls).isEqualTo(2)
+            assertThat(dependencies.store.seededConversationIds)
+                .containsExactly("main-conversation", "conversation-2")
+                .inOrder()
+            collector.cancel()
+        }
 
     @Test
     fun `reacts to updated companion profile name and avatar path`() = runTest(dispatcher) {
@@ -189,6 +215,7 @@ class ChatViewModelTest {
         val memoryCoordinator = FakeChatMemoryWorkCoordinator()
         val perceptionSettings = FakeChatPerceptionSettingsStore()
         val perception = FakeChatPerceptionContextProvider()
+        val selection = FakeChatWorkspaceSelectionStore()
         val diagnostics = object : DiagnosticSink {
             override fun recordGeneration(
                 assistantMessageId: String,
@@ -221,6 +248,7 @@ class ChatViewModelTest {
             memoryCoordinator = memoryCoordinator,
             perceptionSettings = perceptionSettings,
             perception = perception,
+            selection = selection,
         )
     }
 }
@@ -233,6 +261,7 @@ private data class ChatTestDependencies(
     val memoryCoordinator: FakeChatMemoryWorkCoordinator,
     val perceptionSettings: FakeChatPerceptionSettingsStore,
     val perception: FakeChatPerceptionContextProvider,
+    val selection: FakeChatWorkspaceSelectionStore,
 ) {
     fun viewModel() = ChatViewModel(
         store = store,
@@ -241,6 +270,7 @@ private data class ChatTestDependencies(
         chatEngine = engine,
         memoryCoordinator = memoryCoordinator,
         perceptionSettingsStore = perceptionSettings,
+        selectionStore = selection,
         ioDispatcher = Dispatchers.Main,
     )
 }
@@ -249,11 +279,20 @@ private class FakeChatCompanionProfileStore : CompanionProfileStore {
     private val mutable = MutableStateFlow(CompanionProfile())
     override val profile: StateFlow<CompanionProfile> = mutable.asStateFlow()
 
-    override fun load(): CompanionProfile = mutable.value
+    override suspend fun load(): CompanionProfile = mutable.value
 
-    override fun save(profile: CompanionProfile): CompanionProfile {
+    override suspend fun save(profile: CompanionProfile): CompanionProfile {
         mutable.value = profile
         return profile
+    }
+}
+
+private class FakeChatWorkspaceSelectionStore : WorkspaceSelectionStore {
+    private val mutable = MutableStateFlow(WorkspaceSelection())
+    override val selection: StateFlow<WorkspaceSelection> = mutable
+
+    override fun select(selection: WorkspaceSelection) {
+        mutable.value = selection
     }
 }
 
@@ -357,6 +396,7 @@ private class FakeChatConversationStore : ChatConversationStore {
     var seedCalls = 0
     var appendCalls = 0
     var seedGate: CompletableDeferred<Unit>? = null
+    val seededConversationIds = mutableListOf<String>()
 
     override fun observeMessages(conversationId: String): Flow<List<ChatMessage>> = messages
 
@@ -365,6 +405,7 @@ private class FakeChatConversationStore : ChatConversationStore {
         companion: CompanionProfile,
     ) {
         seedCalls += 1
+        seededConversationIds += conversationId
         seedGate?.await()
     }
 

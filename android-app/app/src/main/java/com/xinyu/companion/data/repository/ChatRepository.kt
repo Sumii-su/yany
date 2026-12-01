@@ -7,9 +7,11 @@ import com.xinyu.companion.data.local.MessageEntity
 import com.xinyu.companion.domain.ChatMessage
 import com.xinyu.companion.domain.ChatTurn
 import com.xinyu.companion.domain.CompanionProfile
+import com.xinyu.companion.domain.ConversationOverview
 import com.xinyu.companion.domain.MessageRole
 import com.xinyu.companion.domain.MessageStatus
 import com.xinyu.companion.domain.repository.ChatConversationStore
+import com.xinyu.companion.domain.workspace.ConversationDirectory
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Provider
@@ -20,13 +22,46 @@ import kotlinx.coroutines.flow.map
 @Singleton
 class ChatRepository @Inject constructor(
     private val database: Provider<AppDatabase>,
-) : ChatConversationStore {
+) : ChatConversationStore, ConversationDirectory {
     private val dao by lazy { database.get().companionDao() }
+    private val workspaceDao by lazy { database.get().workspaceDao() }
 
     override fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =
         dao.observeMessages(conversationId).map { entities ->
             entities.map(MessageEntity::toDomain)
         }
+
+    override fun observeConversations(companionId: String): Flow<List<ConversationOverview>> =
+        workspaceDao.observeConversations(companionId).map { rows ->
+            rows.map(ConversationEntity::toDomain)
+        }
+
+    override suspend fun loadConversation(conversationId: String): ConversationOverview? =
+        workspaceDao.getConversation(conversationId)?.toDomain()
+
+    override suspend fun createConversation(
+        companionId: String,
+        title: String,
+    ): ConversationOverview {
+        val now = System.currentTimeMillis()
+        val conversation = ConversationEntity(
+            id = "conversation-${UUID.randomUUID()}",
+            companionId = companionId,
+            title = title.trim().take(MAX_CONVERSATION_TITLE_LENGTH).ifBlank { "新的对话" },
+            createdAt = now,
+            updatedAt = now,
+        )
+        dao.insertConversation(conversation)
+        return conversation.toDomain()
+    }
+
+    override suspend fun deleteConversation(conversationId: String) {
+        database.get().withTransaction {
+            val memoryDao = database.get().memoryDao()
+            dao.deleteConversation(conversationId)
+            memoryDao.expireMemoriesWithoutEvidence(System.currentTimeMillis())
+        }
+    }
 
     override suspend fun ensureSeeded(
         conversationId: String,
@@ -170,6 +205,14 @@ class ChatRepository @Inject constructor(
     }
 }
 
+private fun ConversationEntity.toDomain() = ConversationOverview(
+    id = id,
+    companionId = companionId,
+    title = title,
+    createdAt = createdAt,
+    updatedAt = updatedAt,
+)
+
 internal fun nextTurnSequences(nextAvailable: Long): Pair<Long, Long> =
     nextAvailable to nextAvailable + 1
 
@@ -184,4 +227,6 @@ private fun MessageEntity.toDomain() = ChatMessage(
     clientMessageId = clientMessageId,
     replyToMessageId = replyToMessageId,
 )
+
+private const val MAX_CONVERSATION_TITLE_LENGTH = 80
 

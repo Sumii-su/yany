@@ -72,6 +72,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,6 +91,8 @@ import com.xinyu.companion.ui.components.StatusTone
 import com.xinyu.companion.ui.components.SubtleThinkingIndicator
 import com.xinyu.companion.ui.components.chatBubbleShape
 import com.xinyu.companion.ui.components.chatBubbleWidthFraction
+import coil.compose.AsyncImage
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -103,6 +106,7 @@ fun ChatScreen(
     onRetry: () -> Unit,
     onOpenDrawer: () -> Unit,
     companionAvatarPath: String? = state.companionAvatarPath,
+    companionBackgroundPath: String? = null,
     onSearchQueryChange: (String) -> Unit = {},
     onConfirmSearch: () -> Unit = {},
     onSendWithoutSearch: () -> Unit = {},
@@ -284,6 +288,7 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            ChatBackground(companionBackgroundPath)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -319,7 +324,7 @@ fun ChatScreen(
                     item {
                         IntroHeroCard(
                             title = "只属于你的日常",
-                            body = "$companionName 是 AI 角色，不是真人。聊天和记忆加密保存在这台手机上；聊天请求以及开启自动记忆后的整理批次会发送到 DeepSeek。",
+                            body = "$companionName 是个人 Agent 的角色界面，不是真人。聊天和记忆加密保存在这台手机上；聊天请求以及开启自动记忆后的整理批次会发送到 DeepSeek。",
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         )
@@ -401,6 +406,30 @@ fun ChatScreen(
             onConfirm = onConfirmSearch,
             onSendWithoutSearch = onSendWithoutSearch,
             onDismiss = onDismissSearchConfirmation,
+        )
+    }
+}
+
+@Composable
+private fun ChatBackground(path: String?) {
+    val imageFile = remember(path) {
+        path?.takeIf(String::isNotBlank)
+            ?.let(::File)
+            ?.takeIf { it.exists() && it.isFile && it.length() > 0 }
+    } ?: return
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AsyncImage(
+            model = imageFile,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alpha = 0.34f,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.46f)),
         )
     }
 }

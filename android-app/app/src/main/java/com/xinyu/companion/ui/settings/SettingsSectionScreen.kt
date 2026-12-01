@@ -41,7 +41,7 @@ import com.xinyu.companion.ui.components.SectionContainer
 
 enum class SettingsSection(val title: String) {
     MODEL("模型连接"),
-    COMPANION("伴侣资料"),
+    COMPANION("角色资料"),
     STYLE("对话手感"),
     PRIVACY("隐私与数据"),
     ABOUT("关于言语"),
@@ -63,12 +63,17 @@ fun SettingsSectionScreen(
     onSaveCompanionName: () -> Unit,
     onPickCompanionAvatar: (Uri) -> Unit,
     onResetCompanionAvatar: () -> Unit,
+    onPickCompanionBackground: (Uri) -> Unit,
+    onResetCompanionBackground: () -> Unit,
 ) {
     var showClearKeyConfirm by remember { mutableStateOf(false) }
     var showClearChatConfirm by remember { mutableStateOf(false) }
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) onPickCompanionAvatar(uri) }
+    val backgroundPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> if (uri != null) onPickCompanionBackground(uri) }
 
     BackHandler(onBack = onBack)
 
@@ -121,6 +126,7 @@ fun SettingsSectionScreen(
                     profile = state.companionProfile,
                     nameDraft = state.companionNameDraft,
                     isUpdatingAvatar = state.isUpdatingAvatar,
+                    isUpdatingBackground = state.isUpdatingBackground,
                     onNameChange = onCompanionNameChange,
                     onSaveName = onSaveCompanionName,
                     onPickAvatar = {
@@ -131,6 +137,14 @@ fun SettingsSectionScreen(
                         )
                     },
                     onResetAvatar = onResetCompanionAvatar,
+                    onPickBackground = {
+                        backgroundPicker.launch(
+                            PickVisualMediaRequest(
+                                ActivityResultContracts.PickVisualMedia.ImageOnly,
+                            ),
+                        )
+                    },
+                    onResetBackground = onResetCompanionBackground,
                 )
 
                 SettingsSection.STYLE -> ConversationStyleSection(
@@ -160,7 +174,7 @@ fun SettingsSectionScreen(
 
                 SettingsSection.ABOUT -> SectionContainer(
                     title = "关于言语",
-                    subtitle = "个人自用版",
+                    subtitle = "本地优先个人 Agent",
                 ) {
                     InfoLine("版本", BuildConfig.VERSION_NAME)
                     InfoLine("模型调用", "HTTPS 直连 DeepSeek")

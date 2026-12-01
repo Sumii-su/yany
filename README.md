@@ -82,7 +82,7 @@ artifacts/yanyu-personal-2.0.0-debug.apk
 SHA-256：
 
 ```text
-2136BC8283B94B331805FCAA25AE3A1BA996EDF8DE03B97DF352C6FBC6B243B9
+1877EF9B72576EE934FB0321F3846897ED598F3BF52F012C531FF507FE472927
 ```
 
 把 APK 发到 Android 手机后直接安装。若系统提示“允许安装未知应用”，只为文件管理器或浏览器临时开启该权限。
@@ -190,7 +190,7 @@ docs/言语-2.0.0-多人角色与有界Agent.md  2.0.0 交付说明
 
 ## 验证状态
 
-- Android JVM/Robolectric 测试：189/189 通过。
+- Android JVM/Robolectric 测试：190/190 通过。
 - Android instrumentation：UI 包 13/13 通过，运行于荣耀 `BVL-AN16` / Android 16 真机。
 - 剩余 2 项通知与系统提醒 runtime instrumentation 本轮未执行，避免改写测试手机的真实通知数据。
 - Android `assembleDebug`：通过。

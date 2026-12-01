@@ -91,6 +91,40 @@ class OpenMeteoWeatherProviderTest {
     }
 
     @Test
+    fun `prefers the major city when an English transliteration is ambiguous`() = runTest {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {"results":[
+                  {"name":"宿州市","country":"中国","admin1":"安徽","latitude":33.6,"longitude":116.9,"population":1647642},
+                  {"name":"苏州","country":"中国","admin1":"江苏","latitude":31.3,"longitude":120.6,"population":6715559}
+                ]}
+                """.trimIndent(),
+            ),
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {"current":{"temperature_2m":18.2,"weather_code":2}}
+                """.trimIndent(),
+            ),
+        )
+        val provider = OpenMeteoWeatherProvider(
+            client = client,
+            json = json,
+            geocodingUrl = server.url("/geo").toString(),
+            forecastUrl = server.url("/weather").toString(),
+        )
+
+        val weather = provider.current("Suzhou").getOrThrow()
+
+        assertThat(weather.city).isEqualTo("苏州")
+        assertThat(weather.region).isEqualTo("江苏")
+        assertThat(server.takeRequest().path).contains("count=10")
+        assertThat(server.takeRequest().path).contains("latitude=31.3")
+    }
+
+    @Test
     fun `reports forecast failure`() = runTest {
         server.enqueue(
             MockResponse().setBody(

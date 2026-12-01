@@ -60,18 +60,31 @@ class OpenMeteoWeatherProvider internal constructor(
     private fun geocode(city: String): GeoLocation {
         val url = geocodingUrl.toHttpUrl().newBuilder()
             .addQueryParameter("name", city)
-            .addQueryParameter("count", "1")
+            .addQueryParameter("count", "10")
             .addQueryParameter("language", "zh")
             .addQueryParameter("format", "json")
             .build()
         val response = executeJson<GeocodingResponse>(url, "天气位置查询失败")
-        val result = response.results.firstOrNull() ?: throw WeatherException("没有找到这个城市")
+        val result = selectBestResult(city, response.results)
+            ?: throw WeatherException("没有找到这个城市")
         return GeoLocation(
             name = result.name,
             admin1 = result.admin1,
             country = result.country,
             latitude = result.latitude,
             longitude = result.longitude,
+        )
+    }
+
+    private fun selectBestResult(
+        query: String,
+        results: List<GeoResultDto>,
+    ): GeoResultDto? {
+        val normalizedQuery = query.trim().lowercase()
+        return results.maxWithOrNull(
+            compareBy<GeoResultDto> {
+                if (it.name.trim().lowercase() == normalizedQuery) 1 else 0
+            }.thenBy { it.population ?: 0L },
         )
     }
 
@@ -142,6 +155,7 @@ class OpenMeteoWeatherProvider internal constructor(
         val admin1: String? = null,
         val latitude: Double,
         val longitude: Double,
+        val population: Long? = null,
     )
 
     @Serializable

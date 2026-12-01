@@ -35,6 +35,7 @@ import com.xinyu.companion.domain.ContextAssembler
 import com.xinyu.companion.domain.SafetyPolicy
 import com.xinyu.companion.domain.agent.AgentToolRegistry
 import com.xinyu.companion.domain.agent.CurrentTimeTool
+import com.xinyu.companion.domain.agent.ProposeReminderTool
 import com.xinyu.companion.domain.agent.WeatherLookupTool
 import com.xinyu.companion.domain.coroutines.ApplicationScope
 import com.xinyu.companion.domain.coroutines.IoDispatcher
@@ -308,8 +309,9 @@ object AppModule {
     fun provideAgentToolRegistry(
         currentTimeTool: CurrentTimeTool,
         weatherLookupTool: WeatherLookupTool,
+        proposeReminderTool: ProposeReminderTool,
     ): AgentToolRegistry = AgentToolRegistry(
-        tools = listOf(currentTimeTool, weatherLookupTool),
+        tools = listOf(currentTimeTool, weatherLookupTool, proposeReminderTool),
     )
 
     @Provides

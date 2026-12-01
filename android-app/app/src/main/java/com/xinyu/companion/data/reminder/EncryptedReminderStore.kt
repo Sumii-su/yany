@@ -101,8 +101,15 @@ class EncryptedReminderStore(context: Context) : ReminderRuleStore {
         val message: String,
         val triggerAtMillis: Long,
         val createdAtMillis: Long,
+        val companionName: String? = null,
     ) {
-        fun toDomain() = ReminderRule(id, message, triggerAtMillis, createdAtMillis)
+        fun toDomain() = ReminderRule(
+            id = id,
+            message = message,
+            triggerAtMillis = triggerAtMillis,
+            createdAtMillis = createdAtMillis,
+            companionName = companionName,
+        )
 
         companion object {
             fun fromDomain(rule: ReminderRule) = ReminderRecord(
@@ -110,6 +117,7 @@ class EncryptedReminderStore(context: Context) : ReminderRuleStore {
                 message = rule.message,
                 triggerAtMillis = rule.triggerAtMillis,
                 createdAtMillis = rule.createdAtMillis,
+                companionName = rule.companionName,
             )
         }
     }

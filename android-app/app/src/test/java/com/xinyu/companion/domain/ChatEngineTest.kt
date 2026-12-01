@@ -6,6 +6,7 @@ import com.xinyu.companion.domain.provider.ProviderCapabilities
 import com.xinyu.companion.domain.provider.ProviderConfig
 import com.xinyu.companion.domain.agent.AgentTool
 import com.xinyu.companion.domain.agent.AgentToolCall
+import com.xinyu.companion.domain.agent.AgentProposedAction
 import com.xinyu.companion.domain.agent.AgentToolRegistry
 import com.xinyu.companion.domain.agent.AgentToolResult
 import com.xinyu.companion.domain.agent.ToolExecutionContext
@@ -363,6 +364,50 @@ class ChatEngineTest {
         }
 
     @Test
+    fun `proposed reminder stays pending until the UI resolves it`() = runTest(dispatcher) {
+        val store = FakeStore()
+        val provider = FakeProvider(
+            flowOf(
+                GenerationEvent.Delta(
+                    text = "",
+                    toolCallDeltas = listOf(
+                        ToolCallDelta(
+                            index = 0,
+                            id = "call-reminder",
+                            name = FakeReminderProposalTool.spec.id,
+                            argumentsFragment = "{}",
+                        ),
+                    ),
+                ),
+                GenerationEvent.Completed,
+            ),
+            flowOf(
+                GenerationEvent.Delta("我拟好了，确认后才会设置。"),
+                GenerationEvent.Completed,
+            ),
+            supportsTools = true,
+        )
+        val engine = engine(
+            store = store,
+            provider = provider,
+            toolRegistry = AgentToolRegistry(listOf(FakeReminderProposalTool)),
+        )
+
+        engine.send("c1", CompanionProfile(), "一小时后提醒我取快递")
+        advanceUntilIdle()
+
+        val proposed = engine.state("c1").value.proposedAction
+            as AgentProposedAction.CreateReminder
+        assertThat(proposed.message).isEqualTo("取快递")
+        assertThat(proposed.companionName).isEqualTo(CompanionProfile.DEFAULT_NAME)
+        assertThat(store.messages.value.last().content).contains("确认后")
+
+        engine.resolveProposedAction(proposed.proposalId, "c1")
+
+        assertThat(engine.state("c1").value.proposedAction).isNull()
+    }
+
+    @Test
     fun `empty response becomes a retryable failure`() = runTest(dispatcher) {
         val store = FakeStore()
         val provider = FakeProvider(flowOf(GenerationEvent.Completed))
@@ -580,6 +625,29 @@ private object FakeWeatherTool : AgentTool {
         toolId = spec.id,
         ok = true,
         content = "晴朗 22C",
+    )
+}
+
+private object FakeReminderProposalTool : AgentTool {
+    override val spec = ToolSpec(
+        id = "propose_reminder",
+        description = "Propose a reminder",
+        inputSchemaJson = """{"type":"object"}""",
+    )
+
+    override suspend fun execute(
+        call: AgentToolCall,
+        context: ToolExecutionContext,
+    ): AgentToolResult = AgentToolResult(
+        callId = call.id,
+        toolId = spec.id,
+        ok = true,
+        content = "Waiting for confirmation",
+        proposedAction = AgentProposedAction.CreateReminder(
+            proposalId = "proposal-1",
+            message = "取快递",
+            triggerAtMillis = System.currentTimeMillis() + 60_000,
+        ),
     )
 }
 

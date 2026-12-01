@@ -29,6 +29,17 @@ data class AgentToolCall(
     val index: Int = 0,
 )
 
+sealed interface AgentProposedAction {
+    val proposalId: String
+
+    data class CreateReminder(
+        override val proposalId: String,
+        val message: String,
+        val triggerAtMillis: Long,
+        val companionName: String? = null,
+    ) : AgentProposedAction
+}
+
 data class AgentToolResult(
     val callId: String,
     val toolId: String,
@@ -37,6 +48,7 @@ data class AgentToolResult(
     val displayText: String? = null,
     val errorCode: String? = null,
     val retryable: Boolean = false,
+    val proposedAction: AgentProposedAction? = null,
 ) {
     fun asPromptObservation(): String = buildString {
         append("<tool_result tool=\"")

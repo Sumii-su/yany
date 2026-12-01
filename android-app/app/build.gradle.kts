@@ -15,8 +15,8 @@ android {
         applicationId = "com.xinyu.companion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 230
-        versionName = "2.0.0"
+        versionCode = 240
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables.useSupportLibrary = true

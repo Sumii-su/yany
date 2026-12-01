@@ -115,4 +115,34 @@ class ChatScreenTest {
         composeRule.onNodeWithText("搜索并发送").performClick()
         composeRule.runOnIdle { assert(confirmed) }
     }
+
+    @Test
+    fun reminderProposalShowsWhatWillBeCreatedBeforeConfirmation() {
+        composeRule.setContent {
+            MaterialTheme {
+                ChatScreen(
+                    state = ChatUiState(
+                        hasApiKey = true,
+                        isConversationReady = true,
+                        pendingReminder = ReminderProposalUiState(
+                            id = "proposal-1",
+                            message = "去驿站取快递",
+                            triggerAtMillis = System.currentTimeMillis() + 3_600_000,
+                        ),
+                    ),
+                    companionName = "林",
+                    onInputChange = {},
+                    onSend = {},
+                    onStop = {},
+                    onRetry = {},
+                    onOpenDrawer = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("林想提醒你").assertIsDisplayed()
+        composeRule.onNodeWithText("去驿站取快递").assertIsDisplayed()
+        composeRule.onNodeWithText("确认并提醒").assertIsDisplayed()
+        composeRule.onNodeWithText("不用了").assertIsDisplayed()
+    }
 }

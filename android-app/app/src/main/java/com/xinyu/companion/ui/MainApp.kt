@@ -328,6 +328,8 @@ private fun ChatDestination(
             onConfirmSearch = viewModel::confirmSearchAndSend,
             onSendWithoutSearch = viewModel::sendWithoutSearch,
             onDismissSearchConfirmation = viewModel::dismissSearchConfirmation,
+            onConfirmReminder = viewModel::confirmReminderProposal,
+            onDismissReminder = viewModel::dismissReminderProposal,
             uiPreferences = uiPreferences,
         )
     }

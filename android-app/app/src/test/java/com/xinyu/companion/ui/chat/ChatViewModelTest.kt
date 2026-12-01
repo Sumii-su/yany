@@ -10,7 +10,15 @@ import com.xinyu.companion.domain.ConversationStyle
 import com.xinyu.companion.domain.GenerationEvent
 import com.xinyu.companion.domain.MessageStatus
 import com.xinyu.companion.domain.SafetyPolicy
+import com.xinyu.companion.domain.ToolCallDelta
 import com.xinyu.companion.domain.WorkspaceSelection
+import com.xinyu.companion.domain.agent.AgentProposedAction
+import com.xinyu.companion.domain.agent.AgentTool
+import com.xinyu.companion.domain.agent.AgentToolCall
+import com.xinyu.companion.domain.agent.AgentToolRegistry
+import com.xinyu.companion.domain.agent.AgentToolResult
+import com.xinyu.companion.domain.agent.ToolExecutionContext
+import com.xinyu.companion.domain.agent.ToolSpec
 import com.xinyu.companion.domain.diagnostics.DiagnosticSink
 import com.xinyu.companion.domain.diagnostics.GenerationOutcome
 import com.xinyu.companion.domain.memory.MemoryContextProvider
@@ -24,6 +32,10 @@ import com.xinyu.companion.domain.provider.ChatProvider
 import com.xinyu.companion.domain.provider.ChatRequest
 import com.xinyu.companion.domain.provider.ProviderCapabilities
 import com.xinyu.companion.domain.provider.ProviderConfig
+import com.xinyu.companion.domain.reminder.ReminderAlarmScheduler
+import com.xinyu.companion.domain.reminder.ReminderCoordinator
+import com.xinyu.companion.domain.reminder.ReminderRule
+import com.xinyu.companion.domain.reminder.ReminderRuleStore
 import com.xinyu.companion.domain.repository.ChatConversationStore
 import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.CompanionProfileStore
@@ -206,16 +218,73 @@ class ChatViewModelTest {
         assertThat(dependencies.store.appendCalls).isEqualTo(1)
     }
 
-    private fun dependencies(config: ProviderConfig): ChatTestDependencies {
+    @Test
+    fun `reminder proposal requires confirmation and is created only once`() = runTest(dispatcher) {
+        val provider = FakeChatProvider(
+            responses = listOf(
+                flowOf(
+                    GenerationEvent.Delta(
+                        text = "",
+                        toolCallDeltas = listOf(
+                            ToolCallDelta(
+                                index = 0,
+                                id = "call-reminder",
+                                name = FakeChatReminderProposalTool.spec.id,
+                                argumentsFragment = "{}",
+                            ),
+                        ),
+                    ),
+                    GenerationEvent.Completed,
+                ),
+                flowOf(GenerationEvent.Delta("已经拟好，等你确认。"), GenerationEvent.Completed),
+            ),
+            supportsTools = true,
+        )
+        val dependencies = dependencies(
+            config = ProviderConfig(apiKey = "saved-key"),
+            provider = provider,
+            toolRegistry = AgentToolRegistry(listOf(FakeChatReminderProposalTool)),
+        )
+        val viewModel = dependencies.viewModel()
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        viewModel.updateInput("一小时后提醒我取快递")
+        viewModel.send()
+        advanceUntilIdle()
+
+        assertThat(viewModel.uiState.value.pendingReminder).isNotNull()
+        assertThat(dependencies.reminderStore.rules).isEmpty()
+
+        viewModel.confirmReminderProposal()
+        viewModel.confirmReminderProposal()
+        advanceUntilIdle()
+
+        assertThat(dependencies.reminderStore.rules).hasSize(1)
+        assertThat(dependencies.reminderStore.rules.single().companionName).isEqualTo("林")
+        assertThat(viewModel.uiState.value.pendingReminder).isNull()
+        assertThat(viewModel.uiState.value.reminderNotice).contains("提醒已设为")
+        collector.cancel()
+    }
+
+    private fun dependencies(
+        config: ProviderConfig,
+        provider: FakeChatProvider = FakeChatProvider(),
+        toolRegistry: AgentToolRegistry = AgentToolRegistry(emptyList()),
+    ): ChatTestDependencies {
         val store = FakeChatConversationStore()
         val settings = FakeChatProviderSettingsStore(config)
         val companionProfile = FakeChatCompanionProfileStore()
         val style = FakeChatStyleStore()
-        val provider = FakeChatProvider()
         val memoryCoordinator = FakeChatMemoryWorkCoordinator()
         val perceptionSettings = FakeChatPerceptionSettingsStore()
         val perception = FakeChatPerceptionContextProvider()
         val selection = FakeChatWorkspaceSelectionStore()
+        val reminderStore = FakeReminderRuleStore()
+        val reminderCoordinator = ReminderCoordinator(
+            store = reminderStore,
+            scheduler = FakeReminderAlarmScheduler(),
+        )
         val diagnostics = object : DiagnosticSink {
             override fun recordGeneration(
                 assistantMessageId: String,
@@ -237,6 +306,7 @@ class ChatViewModelTest {
             perceptionContextProvider = perception,
             safetyPolicy = SafetyPolicy(),
             diagnostics = diagnostics,
+            toolRegistry = toolRegistry,
             ioDispatcher = dispatcher,
             scope = scope,
         )
@@ -249,6 +319,8 @@ class ChatViewModelTest {
             perceptionSettings = perceptionSettings,
             perception = perception,
             selection = selection,
+            reminderStore = reminderStore,
+            reminderCoordinator = reminderCoordinator,
         )
     }
 }
@@ -262,6 +334,8 @@ private data class ChatTestDependencies(
     val perceptionSettings: FakeChatPerceptionSettingsStore,
     val perception: FakeChatPerceptionContextProvider,
     val selection: FakeChatWorkspaceSelectionStore,
+    val reminderStore: FakeReminderRuleStore,
+    val reminderCoordinator: ReminderCoordinator,
 ) {
     fun viewModel() = ChatViewModel(
         store = store,
@@ -270,6 +344,7 @@ private data class ChatTestDependencies(
         chatEngine = engine,
         memoryCoordinator = memoryCoordinator,
         perceptionSettingsStore = perceptionSettings,
+        reminderCoordinator = reminderCoordinator,
         selectionStore = selection,
         ioDispatcher = Dispatchers.Main,
     )
@@ -294,6 +369,25 @@ private class FakeChatWorkspaceSelectionStore : WorkspaceSelectionStore {
     override fun select(selection: WorkspaceSelection) {
         mutable.value = selection
     }
+}
+
+private class FakeReminderRuleStore : ReminderRuleStore {
+    val rules = mutableListOf<ReminderRule>()
+
+    override fun loadAll(): List<ReminderRule> = rules.toList()
+
+    override fun add(rule: ReminderRule) {
+        rules += rule
+    }
+
+    override fun remove(id: String): Boolean =
+        rules.removeAll { it.id == id }
+}
+
+private class FakeReminderAlarmScheduler : ReminderAlarmScheduler {
+    override fun schedule(rule: ReminderRule) = Unit
+
+    override fun cancel(id: String) = Unit
 }
 
 private class FakeChatMemoryContextProvider : MemoryContextProvider {
@@ -375,20 +469,48 @@ private class FakeChatStyleStore : ChatStyleStore {
     }
 }
 
-private class FakeChatProvider : ChatProvider {
+private class FakeChatProvider(
+    responses: List<Flow<GenerationEvent>> = listOf(flowOf(GenerationEvent.Completed)),
+    private val supportsTools: Boolean = false,
+) : ChatProvider {
+    private val responses = ArrayDeque(responses)
     override val id: String = "fake"
     override val capabilities = ProviderCapabilities(
         streaming = true,
         images = false,
-        tools = false,
+        tools = supportsTools,
         usageReporting = false,
     )
 
     override fun stream(request: ChatRequest): Flow<GenerationEvent> =
-        flowOf(GenerationEvent.Completed)
+        responses.removeFirstOrNull()
+            ?: flowOf(GenerationEvent.Failed("missing", "没有测试响应", false))
 
     override suspend fun testConnection(config: ProviderConfig): Result<Unit> =
         Result.success(Unit)
+}
+
+private object FakeChatReminderProposalTool : AgentTool {
+    override val spec = ToolSpec(
+        id = "propose_reminder",
+        description = "Propose a reminder",
+        inputSchemaJson = """{"type":"object"}""",
+    )
+
+    override suspend fun execute(
+        call: AgentToolCall,
+        context: ToolExecutionContext,
+    ): AgentToolResult = AgentToolResult(
+        callId = call.id,
+        toolId = spec.id,
+        ok = true,
+        content = "Waiting for confirmation",
+        proposedAction = AgentProposedAction.CreateReminder(
+            proposalId = "proposal-view-model",
+            message = "取快递",
+            triggerAtMillis = System.currentTimeMillis() + 3_600_000,
+        ),
+    )
 }
 
 private class FakeChatConversationStore : ChatConversationStore {

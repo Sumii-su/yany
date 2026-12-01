@@ -45,7 +45,12 @@ object ReminderNotifications {
     }
 
     @SuppressLint("MissingPermission")
-    fun show(context: Context, ruleId: String, message: String) {
+    fun show(
+        context: Context,
+        ruleId: String,
+        message: String,
+        companionName: String? = null,
+    ) {
         if (!enabled(context)) return
         val openApp = PendingIntent.getActivity(
             context,
@@ -65,16 +70,17 @@ object ReminderNotifications {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val companionName = context.getSharedPreferences(
-            "xinyu_companion_profile",
-            Context.MODE_PRIVATE,
-        ).getString("companion_name", null)
-            ?.trim()
-            ?.takeIf(String::isNotBlank)
+        val notificationName = companionName?.trim()?.takeIf(String::isNotBlank)
+            ?: context.getSharedPreferences(
+                "xinyu_companion_profile",
+                Context.MODE_PRIVATE,
+            ).getString("companion_name", null)
+                ?.trim()
+                ?.takeIf(String::isNotBlank)
             ?: "言语"
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_reminder_notification)
-            .setContentTitle("${companionName}提醒你")
+            .setContentTitle("${notificationName}提醒你")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)

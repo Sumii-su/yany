@@ -21,7 +21,12 @@ class ReminderReceiver : BroadcastReceiver() {
                     store.loadAll().firstOrNull { it.id == ruleId }
                 }.getOrNull() ?: return
                 if (!ReminderNotifications.enabled(context)) return
-                ReminderNotifications.show(context, rule.id, rule.message)
+                ReminderNotifications.show(
+                    context = context,
+                    ruleId = rule.id,
+                    message = rule.message,
+                    companionName = rule.companionName,
+                )
                 runCatching { store.remove(rule.id) }
             }
 

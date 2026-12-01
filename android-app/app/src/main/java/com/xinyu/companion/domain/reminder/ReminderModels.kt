@@ -5,6 +5,7 @@ data class ReminderRule(
     val message: String,
     val triggerAtMillis: Long,
     val createdAtMillis: Long,
+    val companionName: String? = null,
 )
 
 interface ReminderRuleStore {

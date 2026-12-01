@@ -1,6 +1,7 @@
 package com.xinyu.companion.domain
 
 import com.xinyu.companion.domain.agent.AgentBudgets
+import com.xinyu.companion.domain.agent.AgentProposedAction
 import com.xinyu.companion.domain.agent.AgentToolRegistry
 import com.xinyu.companion.domain.agent.AgentToolResult
 import com.xinyu.companion.domain.coroutines.ApplicationScope
@@ -42,6 +43,7 @@ data class ChatEngineState(
     val retryableAssistantMessageId: String? = null,
     val liveContextLabel: String? = null,
     val queuedMessages: List<QueuedUserMessage> = emptyList(),
+    val proposedAction: AgentProposedAction? = null,
 )
 
 data class QueuedUserMessage(
@@ -149,6 +151,19 @@ class ChatEngine @Inject constructor(
                 error = null,
                 retryableAssistantMessageId = null,
             )
+        }
+    }
+
+    fun resolveProposedAction(
+        proposalId: String,
+        conversationId: String = ConversationIds.DEFAULT,
+    ) {
+        runtime(conversationId).mutableState.update { state ->
+            if (state.proposedAction?.proposalId == proposalId) {
+                state.copy(proposedAction = null)
+            } else {
+                state
+            }
         }
     }
 
@@ -313,6 +328,19 @@ class ChatEngine @Inject constructor(
                             content = "Tool call budget exhausted for this turn.",
                             errorCode = "tool_budget_exhausted",
                         )
+                    }
+                    if (result.ok) {
+                        result.proposedAction?.let { proposedAction ->
+                            val attributedAction =
+                                if (proposedAction is AgentProposedAction.CreateReminder) {
+                                    proposedAction.copy(companionName = companion.displayName)
+                                } else {
+                                    proposedAction
+                                }
+                            runtime.mutableState.update {
+                                it.copy(proposedAction = attributedAction)
+                            }
+                        }
                     }
                     workingContext = workingContext + ContextTurn(
                         id = "tool-result-$toolRound-$index",

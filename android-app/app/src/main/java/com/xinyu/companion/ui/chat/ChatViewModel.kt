@@ -2,6 +2,7 @@ package com.xinyu.companion.ui.chat
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xinyu.companion.domain.agent.AgentProposedAction
 import com.xinyu.companion.domain.ChatEngine
 import com.xinyu.companion.domain.ChatMessage
 import com.xinyu.companion.domain.CompanionProfile
@@ -11,6 +12,7 @@ import com.xinyu.companion.domain.coroutines.IoDispatcher
 import com.xinyu.companion.domain.memory.MemoryWorkCoordinator
 import com.xinyu.companion.domain.perception.PerceptionQueryPolicy
 import com.xinyu.companion.domain.perception.PerceptionSettingsStore
+import com.xinyu.companion.domain.reminder.ReminderCoordinator
 import com.xinyu.companion.domain.repository.ChatConversationStore
 import com.xinyu.companion.domain.settings.CompanionProfileStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
@@ -29,6 +31,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 data class ChatUiState(
     val messages: List<ChatMessage> = emptyList(),
@@ -46,6 +51,16 @@ data class ChatUiState(
     val companionBackgroundPath: String? = null,
     val queuedMessageCount: Int = 0,
     val composerNotice: String? = null,
+    val pendingReminder: ReminderProposalUiState? = null,
+    val reminderNotice: String? = null,
+)
+
+data class ReminderProposalUiState(
+    val id: String,
+    val message: String,
+    val triggerAtMillis: Long,
+    val isConfirming: Boolean = false,
+    val error: String? = null,
 )
 
 data class SearchConfirmationUiState(
@@ -60,6 +75,9 @@ private data class InteractionState(
     val conversationError: String? = null,
     val searchConfirmation: SearchConfirmationUiState? = null,
     val composerNotice: String? = null,
+    val isConfirmingReminder: Boolean = false,
+    val reminderError: String? = null,
+    val reminderNotice: String? = null,
 )
 
 @HiltViewModel
@@ -71,6 +89,7 @@ class ChatViewModel @Inject constructor(
     private val chatEngine: ChatEngine,
     private val memoryCoordinator: MemoryWorkCoordinator,
     private val perceptionSettingsStore: PerceptionSettingsStore,
+    private val reminderCoordinator: ReminderCoordinator,
     private val selectionStore: WorkspaceSelectionStore,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
@@ -116,6 +135,17 @@ class ChatViewModel @Inject constructor(
             composerNotice = local.composerNotice.takeIf {
                 engine.queuedMessages.size >= ChatEngine.MAX_QUEUED_MESSAGES
             },
+            pendingReminder = (engine.proposedAction as? AgentProposedAction.CreateReminder)
+                ?.let { proposal ->
+                    ReminderProposalUiState(
+                        id = proposal.proposalId,
+                        message = proposal.message,
+                        triggerAtMillis = proposal.triggerAtMillis,
+                        isConfirming = local.isConfirmingReminder,
+                        error = local.reminderError,
+                    )
+                },
+            reminderNotice = local.reminderNotice,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -141,6 +171,9 @@ class ChatViewModel @Inject constructor(
                         input = "",
                         searchConfirmation = null,
                         composerNotice = null,
+                        isConfirmingReminder = false,
+                        reminderError = null,
+                        reminderNotice = null,
                     )
                 }
                 runCatching {
@@ -172,6 +205,80 @@ class ChatViewModel @Inject constructor(
                 input = value,
                 searchConfirmation = null,
                 composerNotice = null,
+                reminderNotice = null,
+            )
+        }
+    }
+
+    fun confirmReminderProposal() {
+        val selection = selectionStore.selection.value
+        val proposal = chatEngine.state(selection.conversationId).value.proposedAction
+            as? AgentProposedAction.CreateReminder ?: return
+        if (interaction.value.isConfirmingReminder) return
+        interaction.update {
+            it.copy(
+                isConfirmingReminder = true,
+                reminderError = null,
+                reminderNotice = null,
+            )
+        }
+        viewModelScope.launch {
+            val result = withContext(ioDispatcher) {
+                reminderCoordinator.create(
+                    message = proposal.message,
+                    triggerAtMillis = proposal.triggerAtMillis,
+                    id = proposal.proposalId,
+                    companionName = proposal.companionName,
+                )
+            }
+            result.fold(
+                onSuccess = { reminder ->
+                    chatEngine.resolveProposedAction(
+                        proposalId = proposal.proposalId,
+                        conversationId = selection.conversationId,
+                    )
+                    if (selectionStore.selection.value.conversationId ==
+                        selection.conversationId
+                    ) {
+                        interaction.update {
+                            it.copy(
+                                isConfirmingReminder = false,
+                                reminderError = null,
+                                reminderNotice =
+                                    "提醒已设为 ${formatReminderTime(reminder.triggerAtMillis)}",
+                            )
+                        }
+                    }
+                },
+                onFailure = { error ->
+                    if (selectionStore.selection.value.conversationId ==
+                        selection.conversationId
+                    ) {
+                        interaction.update {
+                            it.copy(
+                                isConfirmingReminder = false,
+                                reminderError = error.message ?: "无法保存提醒",
+                            )
+                        }
+                    }
+                },
+            )
+        }
+    }
+
+    fun dismissReminderProposal() {
+        val selection = selectionStore.selection.value
+        val proposal = chatEngine.state(selection.conversationId).value.proposedAction
+            as? AgentProposedAction.CreateReminder ?: return
+        chatEngine.resolveProposedAction(
+            proposalId = proposal.proposalId,
+            conversationId = selection.conversationId,
+        )
+        interaction.update {
+            it.copy(
+                isConfirmingReminder = false,
+                reminderError = null,
+                reminderNotice = null,
             )
         }
     }
@@ -270,6 +377,7 @@ class ChatViewModel @Inject constructor(
                     input = "",
                     searchConfirmation = null,
                     composerNotice = null,
+                    reminderNotice = null,
                 )
             }
         } else {
@@ -290,5 +398,11 @@ class ChatViewModel @Inject constructor(
 
     private companion object {
         const val MAX_SEARCH_QUERY_LENGTH = 120
+        val REMINDER_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 HH:mm")
+
+        fun formatReminderTime(epochMillis: Long): String =
+            Instant.ofEpochMilli(epochMillis)
+                .atZone(ZoneId.systemDefault())
+                .format(REMINDER_TIME_FORMAT)
     }
 }

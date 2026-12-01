@@ -50,7 +50,11 @@ class ReminderViewModel @Inject constructor(
             mutableState.update {
                 it.copy(isSaving = true, error = null, message = null)
             }
-            coordinator.create(message, triggerAtMillis).fold(
+            coordinator.create(
+                message = message,
+                triggerAtMillis = triggerAtMillis,
+                companionName = companionProfileStore.profile.value.displayName,
+            ).fold(
                 onSuccess = {
                     refreshFromCoordinator(
                         message = "提醒已设为 ${formatRuleTime(it)}",

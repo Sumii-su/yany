@@ -98,9 +98,9 @@ $env:JAVA_TOOL_OPTIONS="-Djdk.net.unixdomain.tmpdir=Z:\__xinyu_no_such_dir__"
 
 ## 测试
 
-当前 JVM/Robolectric 回归测试为 189 项，全部通过。Android instrumentation 测试
-源共 15 项可以编译；本轮交付环境没有可启动的硬件加速模拟器，因此新增 UI 测试
-尚未在本机设备重新执行。
+当前 JVM/Robolectric 回归测试为 189 项，全部通过。Android instrumentation
+UI 包共 13 项，已在荣耀 `BVL-AN16` / Android 16 真机上全部通过。另有 2 项
+通知与系统提醒 runtime 测试本轮未执行，避免改写测试手机的真实通知数据。
 
 JVM/Robolectric 测试覆盖：
 

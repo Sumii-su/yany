@@ -191,8 +191,8 @@ docs/言语-2.0.0-多人角色与有界Agent.md  2.0.0 交付说明
 ## 验证状态
 
 - Android JVM/Robolectric 测试：189/189 通过。
-- Android instrumentation 测试源：15 项编译通过；本轮环境缺少可启动的硬件加速模拟器，
-  未重新执行设备测试。
+- Android instrumentation：UI 包 13/13 通过，运行于荣耀 `BVL-AN16` / Android 16 真机。
+- 剩余 2 项通知与系统提醒 runtime instrumentation 本轮未执行，避免改写测试手机的真实通知数据。
 - Android `assembleDebug`：通过。
 - Android `lintDebug`：通过，0 error，2 个依赖版本 warning。
 - 未预置真实 API Key。

@@ -62,7 +62,7 @@ class ChatScreenTest {
     }
 
     @Test
-    fun streamingReplacesSendWithStopAction() {
+    fun streamingShowsStopAndKeepsSendAvailableForQueueing() {
         composeRule.setContent {
             MaterialTheme {
                 ChatScreen(
@@ -82,7 +82,7 @@ class ChatScreenTest {
         }
 
         composeRule.onNodeWithContentDescription("停止生成").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("发送").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("发送").assertIsDisplayed()
     }
 
     @Test

@@ -14,10 +14,12 @@ class ReminderCoordinatorTest {
             message = "  去驿站取快递  ",
             triggerAtMillis = 2_000,
             nowMillis = 1_000,
+            companionName = "清屿",
         )
 
         assertThat(result.isSuccess).isTrue()
         assertThat(store.rules.single().message).isEqualTo("去驿站取快递")
+        assertThat(store.rules.single().companionName).isEqualTo("清屿")
         assertThat(scheduler.scheduled.single()).isEqualTo(store.rules.single())
     }
 
@@ -44,6 +46,21 @@ class ReminderCoordinatorTest {
 
         assertThat(result.isFailure).isTrue()
         assertThat(store.rules).isEmpty()
+    }
+
+    @Test
+    fun `same proposal id is idempotent`() {
+        val store = FakeStore()
+        val scheduler = FakeScheduler()
+        val coordinator = ReminderCoordinator(store, scheduler)
+
+        val first = coordinator.create("取快递", 2_000, 1_000, id = "proposal-1")
+        val second = coordinator.create("取快递", 2_000, 1_000, id = "proposal-1")
+
+        assertThat(first.getOrThrow().id).isEqualTo("proposal-1")
+        assertThat(second.getOrThrow()).isEqualTo(first.getOrThrow())
+        assertThat(store.rules).hasSize(1)
+        assertThat(scheduler.scheduled).hasSize(1)
     }
 
     @Test

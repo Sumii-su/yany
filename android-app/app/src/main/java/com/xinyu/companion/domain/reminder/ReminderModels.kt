@@ -5,6 +5,7 @@ data class ReminderRule(
     val message: String,
     val triggerAtMillis: Long,
     val createdAtMillis: Long,
+    val companionName: String? = null,
 )
 
 interface ReminderRuleStore {
@@ -42,7 +43,4 @@ object ReminderPolicy {
         }
     }
 
-    fun pending(rules: List<ReminderRule>, nowMillis: Long): List<ReminderRule> =
-        rules.filter { it.triggerAtMillis > nowMillis }
-            .sortedBy(ReminderRule::triggerAtMillis)
 }

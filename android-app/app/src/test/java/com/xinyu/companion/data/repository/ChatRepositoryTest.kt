@@ -11,6 +11,7 @@ import com.xinyu.companion.domain.CompanionProfile
 import com.xinyu.companion.domain.MessageRole
 import com.xinyu.companion.domain.MessageStatus
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.first
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -72,7 +73,7 @@ class ChatRepositoryTest {
 
     @Test
     fun `duplicate sequence is rejected instead of replacing a message`() = runTest {
-        val dao = database.companionDao()
+        val dao = database.chatDao()
         dao.insertConversation(
             ConversationEntity(
                 id = "c1",
@@ -120,9 +121,25 @@ class ChatRepositoryTest {
         repository.ensureSeeded("c1", CompanionProfile())
         repository.appendTurn("c1", "会被级联删除")
 
-        database.companionDao().deleteConversation("c1")
+        database.chatDao().deleteConversation("c1")
 
         assertThat(repository.getMessages("c1")).isEmpty()
     }
 
+    @Test
+    fun `companion conversation directory lists and isolates windows`() = runTest {
+        val companionId = CompanionProfile.MAIN_COMPANION_ID
+        val first = repository.createConversation(companionId, "今天的事")
+        val second = repository.createConversation(companionId, "另一个窗口")
+        repository.createConversation("companion-other", "其他角色")
+
+        val visible = repository.observeConversations(companionId).first()
+        assertThat(visible.map { it.id }).containsExactly(first.id, second.id)
+        assertThat(visible.map { it.title }).containsExactly("另一个窗口", "今天的事")
+
+        repository.deleteConversation(first.id)
+        assertThat(repository.loadConversation(first.id)).isNull()
+        assertThat(repository.observeConversations(companionId).first())
+            .containsExactly(second)
+    }
 }

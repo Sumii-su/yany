@@ -15,8 +15,11 @@ class ReminderCoordinator @Inject constructor(
         message: String,
         triggerAtMillis: Long,
         nowMillis: Long = System.currentTimeMillis(),
+        id: String = UUID.randomUUID().toString(),
+        companionName: String? = null,
     ): Result<ReminderRule> = runCatching {
         val existing = store.loadAll()
+        existing.firstOrNull { it.id == id }?.let { return@runCatching it }
         ReminderPolicy.validate(
             message = message,
             triggerAtMillis = triggerAtMillis,
@@ -25,10 +28,11 @@ class ReminderCoordinator @Inject constructor(
         )?.let { throw IllegalArgumentException(it) }
 
         val rule = ReminderRule(
-            id = UUID.randomUUID().toString(),
+            id = id,
             message = message.trim(),
             triggerAtMillis = triggerAtMillis,
             createdAtMillis = nowMillis,
+            companionName = companionName?.trim()?.takeIf(String::isNotBlank),
         )
         store.add(rule)
         runCatching { scheduler.schedule(rule) }

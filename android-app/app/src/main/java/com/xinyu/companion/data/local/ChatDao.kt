@@ -7,7 +7,7 @@ import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
 @Dao
-interface CompanionDao {
+interface ChatDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertConversation(conversation: ConversationEntity)
 
@@ -65,39 +65,11 @@ interface CompanionDao {
     @Query("UPDATE conversations SET updatedAt = :updatedAt WHERE id = :conversationId")
     suspend fun touchConversation(conversationId: String, updatedAt: Long)
 
-    @Query("DELETE FROM messages WHERE id = :id")
-    suspend fun deleteMessage(id: String)
-
     @Query("DELETE FROM messages WHERE conversationId = :conversationId")
     suspend fun deleteMessages(conversationId: String)
 
     @Query("DELETE FROM conversations WHERE id = :conversationId")
     suspend fun deleteConversation(conversationId: String)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertMemory(memory: MemoryEntity)
-
-    @Query(
-        """
-        SELECT * FROM memories
-        WHERE companionId = :companionId AND userConfirmed = 1
-        ORDER BY importance DESC, createdAt DESC
-        LIMIT 30
-        """,
-    )
-    fun observeMemories(companionId: String): Flow<List<MemoryEntity>>
-
-    @Query(
-        """
-        SELECT * FROM memories
-        WHERE companionId = :companionId AND userConfirmed = 1
-        ORDER BY importance DESC, createdAt DESC
-        LIMIT 30
-        """,
-    )
-    suspend fun getMemories(companionId: String): List<MemoryEntity>
-
-    @Query("DELETE FROM memories WHERE id = :id")
-    suspend fun deleteMemory(id: String)
 }
 

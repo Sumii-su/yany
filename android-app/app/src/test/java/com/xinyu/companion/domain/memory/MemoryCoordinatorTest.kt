@@ -212,7 +212,10 @@ private class FakeStore(
 
     override suspend fun discardPendingCandidates(companionId: String) = Unit
 
-    override suspend fun clearAllMemories(conversationId: String) = Unit
+    override suspend fun clearAllMemories(
+        companionId: String,
+        conversationId: String,
+    ) = Unit
 }
 
 private class FakeExtractor : MemoryExtractor {

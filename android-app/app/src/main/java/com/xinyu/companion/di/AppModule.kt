@@ -23,11 +23,20 @@ import com.xinyu.companion.data.security.ApiSettingsStore
 import com.xinyu.companion.data.security.KeystoreSecretStore
 import com.xinyu.companion.data.security.DatabasePassphraseProvider
 import com.xinyu.companion.data.settings.SharedPreferencesChatStyleStore
+import com.xinyu.companion.data.settings.ActiveCompanionProfileStore
 import com.xinyu.companion.data.settings.SharedPreferencesMemorySettingsStore
 import com.xinyu.companion.data.settings.SharedPreferencesPerceptionSettingsStore
 import com.xinyu.companion.data.settings.SharedPreferencesUiSettingsStore
+import com.xinyu.companion.data.settings.SharedPreferencesWorkspaceSelectionStore
+import com.xinyu.companion.data.settings.RoomCompanionDirectory
+import com.xinyu.companion.data.settings.CompanionBackgroundStorage
+import com.xinyu.companion.data.settings.LocalCompanionBackgroundStorage
 import com.xinyu.companion.domain.ContextAssembler
 import com.xinyu.companion.domain.SafetyPolicy
+import com.xinyu.companion.domain.agent.AgentToolRegistry
+import com.xinyu.companion.domain.agent.CurrentTimeTool
+import com.xinyu.companion.domain.agent.ProposeReminderTool
+import com.xinyu.companion.domain.agent.WeatherLookupTool
 import com.xinyu.companion.domain.coroutines.ApplicationScope
 import com.xinyu.companion.domain.coroutines.IoDispatcher
 import com.xinyu.companion.domain.diagnostics.DiagnosticSink
@@ -50,11 +59,14 @@ import com.xinyu.companion.domain.perception.PerceptionSettingsStore
 import com.xinyu.companion.domain.perception.WeatherProvider
 import com.xinyu.companion.domain.perception.WebSearchProvider
 import com.xinyu.companion.domain.repository.ChatConversationStore
+import com.xinyu.companion.domain.workspace.ConversationDirectory
 import com.xinyu.companion.domain.reminder.ReminderAlarmScheduler
 import com.xinyu.companion.domain.reminder.ReminderRuleStore
 import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
 import com.xinyu.companion.domain.settings.UiSettingsStore
+import com.xinyu.companion.domain.workspace.CompanionDirectory
+import com.xinyu.companion.domain.workspace.WorkspaceSelectionStore
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -99,6 +111,7 @@ object AppModule {
         AppDatabase.MIGRATION_3_4,
         AppDatabase.MIGRATION_4_5,
         AppDatabase.MIGRATION_5_6,
+        AppDatabase.MIGRATION_6_7,
     )
         .build()
 
@@ -232,6 +245,10 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideConversationDirectory(repository: ChatRepository): ConversationDirectory = repository
+
+    @Provides
+    @Singleton
     fun provideProviderSettingsStore(
         @ApplicationContext context: Context,
     ): ProviderSettingsStore = ApiSettingsStore(context)
@@ -251,9 +268,20 @@ object AppModule {
     @Provides
     @Singleton
     fun provideCompanionProfileStore(
-        @ApplicationContext context: Context,
-    ): com.xinyu.companion.domain.settings.CompanionProfileStore =
-        com.xinyu.companion.data.settings.SharedPreferencesCompanionProfileStore(context)
+        store: ActiveCompanionProfileStore,
+    ): com.xinyu.companion.domain.settings.CompanionProfileStore = store
+
+    @Provides
+    @Singleton
+    fun provideCompanionDirectory(
+        directory: RoomCompanionDirectory,
+    ): CompanionDirectory = directory
+
+    @Provides
+    @Singleton
+    fun provideWorkspaceSelectionStore(
+        store: SharedPreferencesWorkspaceSelectionStore,
+    ): WorkspaceSelectionStore = store
 
     @Provides
     @Singleton
@@ -264,11 +292,27 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun provideCompanionBackgroundStorage(
+        @ApplicationContext context: Context,
+    ): CompanionBackgroundStorage = LocalCompanionBackgroundStorage(context)
+
+    @Provides
+    @Singleton
     fun provideContextAssembler(): ContextAssembler = ContextAssembler()
 
     @Provides
     @Singleton
     fun provideSafetyPolicy(): SafetyPolicy = SafetyPolicy()
+
+    @Provides
+    @Singleton
+    fun provideAgentToolRegistry(
+        currentTimeTool: CurrentTimeTool,
+        weatherLookupTool: WeatherLookupTool,
+        proposeReminderTool: ProposeReminderTool,
+    ): AgentToolRegistry = AgentToolRegistry(
+        tools = listOf(currentTimeTool, weatherLookupTool, proposeReminderTool),
+    )
 
     @Provides
     @Singleton

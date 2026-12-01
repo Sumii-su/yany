@@ -3,6 +3,7 @@ package com.xinyu.companion.ui.settings
 import android.net.Uri
 import com.google.common.truth.Truth.assertThat
 import com.xinyu.companion.data.settings.CompanionAvatarStorage
+import com.xinyu.companion.data.settings.CompanionBackgroundStorage
 import com.xinyu.companion.domain.ChatEngine
 import com.xinyu.companion.domain.ChatMessage
 import com.xinyu.companion.domain.ChatTurn
@@ -35,6 +36,8 @@ import com.xinyu.companion.domain.provider.ProviderConfig
 import com.xinyu.companion.domain.repository.ChatConversationStore
 import com.xinyu.companion.domain.settings.ChatStyleStore
 import com.xinyu.companion.domain.settings.CompanionProfileStore
+import com.xinyu.companion.domain.WorkspaceSelection
+import com.xinyu.companion.domain.workspace.WorkspaceSelectionStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
 import com.xinyu.companion.domain.settings.AppearanceMode
 import com.xinyu.companion.domain.settings.AppearancePalette
@@ -242,11 +245,32 @@ class SettingsViewModelTest {
             collector.cancel()
         }
 
+    @Test
+    fun `updating companion background persists and resets cleanly`() = runTest(dispatcher) {
+        val deps = dependencies(ProviderConfig(apiKey = "key"))
+        val viewModel = deps.viewModel()
+        val collector = backgroundScope.launch { viewModel.uiState.collect {} }
+        advanceUntilIdle()
+
+        viewModel.updateCompanionBackground(Uri.parse("content://media/picker/2"))
+        advanceUntilIdle()
+
+        assertThat(viewModel.uiState.value.companionProfile.backgroundPath)
+            .isEqualTo("/data/user/0/app/files/backgrounds/picked.jpg")
+
+        viewModel.resetCompanionBackground()
+        advanceUntilIdle()
+
+        assertThat(viewModel.uiState.value.companionProfile.backgroundPath).isNull()
+        collector.cancel()
+    }
+
     private fun dependencies(config: ProviderConfig): SettingsTestDependencies {
         val settings = FakeSettingsProviderStore(config)
         val style = FakeSettingsStyleStore()
         val profile = FakeSettingsCompanionProfileStore()
         val avatarStorage = FakeAvatarStorage()
+        val backgroundStorage = FakeBackgroundStorage()
         val provider = FakeSettingsChatProvider()
         val conversationStore = FakeSettingsConversationStore()
         val memoryStore = FakeSettingsMemoryStore()
@@ -297,6 +321,7 @@ class SettingsViewModelTest {
             style = style,
             profile = profile,
             avatarStorage = avatarStorage,
+            backgroundStorage = backgroundStorage,
             provider = provider,
             engine = engine,
             conversationStore = conversationStore,
@@ -312,6 +337,7 @@ private data class SettingsTestDependencies(
     val style: FakeSettingsStyleStore,
     val profile: FakeSettingsCompanionProfileStore,
     val avatarStorage: FakeAvatarStorage,
+    val backgroundStorage: FakeBackgroundStorage,
     val provider: FakeSettingsChatProvider,
     val engine: ChatEngine,
     val conversationStore: FakeSettingsConversationStore,
@@ -324,14 +350,26 @@ private data class SettingsTestDependencies(
         styleStore = style,
         companionProfileStore = profile,
         avatarStorage = avatarStorage,
+        backgroundStorage = backgroundStorage,
         chatProvider = provider,
         chatEngine = engine,
         conversationStore = conversationStore,
         memoryStore = memoryStore,
         memorySettingsStore = memorySettings,
         uiSettingsStore = uiSettings,
+        selectionStore = FakeWorkspaceSelectionStore(),
         ioDispatcher = Dispatchers.Main,
     )
+}
+
+private class FakeBackgroundStorage : CompanionBackgroundStorage {
+    override fun importBackground(
+        companionId: String,
+        sourceUri: Uri,
+    ): Result<String> =
+        Result.success("/data/user/0/app/files/backgrounds/picked.jpg")
+
+    override fun clearBackground(companionId: String) = Unit
 }
 
 private class FakeAvatarStorage : CompanionAvatarStorage {
@@ -349,9 +387,9 @@ private class FakeSettingsCompanionProfileStore : CompanionProfileStore {
     private val mutable = MutableStateFlow(CompanionProfile())
     override val profile: StateFlow<CompanionProfile> = mutable.asStateFlow()
 
-    override fun load(): CompanionProfile = mutable.value
+    override suspend fun load(): CompanionProfile = mutable.value
 
-    override fun save(profile: CompanionProfile): CompanionProfile {
+    override suspend fun save(profile: CompanionProfile): CompanionProfile {
         mutable.value = profile
         return profile
     }
@@ -493,5 +531,17 @@ private class FakeSettingsMemoryStore : MemoryStore {
     override suspend fun forgetObservedSince(companionId: String, since: Long) = Unit
     override suspend fun expireTemporalMemories(companionId: String, at: Long) = Unit
     override suspend fun discardPendingCandidates(companionId: String) = Unit
-    override suspend fun clearAllMemories(conversationId: String) = Unit
+    override suspend fun clearAllMemories(
+        companionId: String,
+        conversationId: String,
+    ) = Unit
+}
+
+private class FakeWorkspaceSelectionStore : WorkspaceSelectionStore {
+    private val mutable = MutableStateFlow(WorkspaceSelection())
+    override val selection: StateFlow<WorkspaceSelection> = mutable.asStateFlow()
+
+    override fun select(selection: WorkspaceSelection) {
+        mutable.value = selection
+    }
 }

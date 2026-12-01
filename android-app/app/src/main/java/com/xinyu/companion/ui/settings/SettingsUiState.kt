@@ -17,6 +17,7 @@ data class SettingsUiState(
     val companionProfile: CompanionProfile = CompanionProfile(),
     val companionNameDraft: String = CompanionProfile.DEFAULT_NAME,
     val isUpdatingAvatar: Boolean = false,
+    val isUpdatingBackground: Boolean = false,
     val autoMemoryEnabled: Boolean = true,
     val memoryCount: Int = 0,
     val uiPreferences: UiPreferences = UiPreferences(),

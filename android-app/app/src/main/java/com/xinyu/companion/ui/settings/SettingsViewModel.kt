@@ -4,9 +4,9 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xinyu.companion.data.settings.CompanionAvatarStorage
+import com.xinyu.companion.data.settings.CompanionBackgroundStorage
 import com.xinyu.companion.domain.ChatEngine
 import com.xinyu.companion.domain.CompanionProfile
-import com.xinyu.companion.domain.ConversationIds
 import com.xinyu.companion.domain.ConversationStyle
 import com.xinyu.companion.domain.ReplyLength
 import com.xinyu.companion.domain.coroutines.IoDispatcher
@@ -20,13 +20,16 @@ import com.xinyu.companion.domain.settings.CompanionProfileStore
 import com.xinyu.companion.domain.settings.ProviderSettingsStore
 import com.xinyu.companion.domain.settings.UiPreferences
 import com.xinyu.companion.domain.settings.UiSettingsStore
+import com.xinyu.companion.domain.workspace.WorkspaceSelectionStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -44,29 +47,36 @@ private data class SettingsDraftState(
     val conversationStyle: ConversationStyle = ConversationStyle(),
     val companionNameDraft: String = CompanionProfile.DEFAULT_NAME,
     val isUpdatingAvatar: Boolean = false,
+    val isUpdatingBackground: Boolean = false,
 )
 
 @HiltViewModel
+@OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModel @Inject constructor(
     private val apiSettingsStore: ProviderSettingsStore,
     private val styleStore: ChatStyleStore,
     private val companionProfileStore: CompanionProfileStore,
     private val avatarStorage: CompanionAvatarStorage,
+    private val backgroundStorage: CompanionBackgroundStorage,
     private val chatProvider: ChatProvider,
     private val chatEngine: ChatEngine,
     private val conversationStore: ChatConversationStore,
     private val memoryStore: MemoryStore,
     private val memorySettingsStore: MemorySettingsStore,
     private val uiSettingsStore: UiSettingsStore,
+    private val selectionStore: WorkspaceSelectionStore,
     @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
 ) : ViewModel() {
     private val draft = MutableStateFlow(SettingsDraftState())
+    private var activeCompanionId: String? = null
 
     val uiState: StateFlow<SettingsUiState> = combine(
         draft,
         companionProfileStore.profile,
         memorySettingsStore.autoMemoryEnabled,
-        memoryStore.observeMemories(CompanionProfile.MAIN_COMPANION_ID).map { it.size },
+        companionProfileStore.profile.flatMapLatest { profile ->
+            memoryStore.observeMemories(profile.id)
+        }.map { it.size },
         uiSettingsStore.settings,
     ) { currentDraft, profile, autoMemoryEnabled, memoryCount, uiPreferences ->
         SettingsUiState(
@@ -81,6 +91,7 @@ class SettingsViewModel @Inject constructor(
             companionProfile = profile,
             companionNameDraft = currentDraft.companionNameDraft,
             isUpdatingAvatar = currentDraft.isUpdatingAvatar,
+            isUpdatingBackground = currentDraft.isUpdatingBackground,
             autoMemoryEnabled = autoMemoryEnabled,
             memoryCount = memoryCount,
             uiPreferences = uiPreferences,
@@ -108,6 +119,20 @@ class SettingsViewModel @Inject constructor(
                     conversationStyle = style,
                     companionNameDraft = profile.displayName,
                 )
+            }
+        }
+        viewModelScope.launch {
+            companionProfileStore.profile.collect { profile ->
+                if (profile.id != activeCompanionId) {
+                    activeCompanionId = profile.id
+                    draft.update {
+                        it.copy(
+                            companionNameDraft = profile.displayName,
+                            message = null,
+                            error = null,
+                        )
+                    }
+                }
             }
         }
     }
@@ -145,7 +170,7 @@ class SettingsViewModel @Inject constructor(
     fun saveCompanionName() {
         val cleanName = draft.value.companionNameDraft.trim()
         if (cleanName.isBlank()) {
-            draft.update { it.copy(error = "请填写伴侣昵称") }
+            draft.update { it.copy(error = "请填写角色昵称") }
             return
         }
         viewModelScope.launch {
@@ -158,13 +183,13 @@ class SettingsViewModel @Inject constructor(
                 draft.update {
                     it.copy(
                         companionNameDraft = saved.displayName,
-                        message = "已将伴侣昵称更新为“${saved.displayName}”",
+                        message = "已将角色昵称更新为“${saved.displayName}”",
                         error = null,
                     )
                 }
             }.onFailure { error ->
                 draft.update {
-                    it.copy(error = error.message ?: "无法保存伴侣昵称")
+                    it.copy(error = error.message ?: "无法保存角色昵称")
                 }
             }
         }
@@ -177,8 +202,8 @@ class SettingsViewModel @Inject constructor(
                 it.copy(isUpdatingAvatar = true, message = null, error = null)
             }
             val result = withContext(ioDispatcher) {
-                avatarStorage.importAvatar(sourceUri).mapCatching { path ->
-                    val current = companionProfileStore.load()
+                val current = companionProfileStore.load()
+                avatarStorage.importAvatar(current.id, sourceUri).mapCatching { path ->
                     companionProfileStore.save(current.copy(avatarPath = path))
                 }
             }
@@ -208,8 +233,8 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
-                    avatarStorage.clearAvatars()
                     val current = companionProfileStore.load()
+                    avatarStorage.clearAvatar(current.id)
                     companionProfileStore.save(current.copy(avatarPath = null))
                 }
             }.onSuccess {
@@ -222,6 +247,64 @@ class SettingsViewModel @Inject constructor(
             }.onFailure { error ->
                 draft.update {
                     it.copy(error = error.message ?: "无法重置头像")
+                }
+            }
+        }
+    }
+
+    fun updateCompanionBackground(sourceUri: Uri) {
+        if (draft.value.isUpdatingBackground) return
+        viewModelScope.launch {
+            draft.update {
+                it.copy(
+                    isUpdatingBackground = true,
+                    message = null,
+                    error = null,
+                )
+            }
+            val result = withContext(ioDispatcher) {
+                val current = companionProfileStore.load()
+                backgroundStorage.importBackground(current.id, sourceUri).mapCatching { path ->
+                    companionProfileStore.save(current.copy(backgroundPath = path))
+                }
+            }
+            result.fold(
+                onSuccess = {
+                    draft.update {
+                        it.copy(
+                            isUpdatingBackground = false,
+                            message = "对话背景已更新",
+                            error = null,
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    draft.update {
+                        it.copy(
+                            isUpdatingBackground = false,
+                            error = error.message ?: "无法更新对话背景",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun resetCompanionBackground() {
+        viewModelScope.launch {
+            runCatching {
+                withContext(ioDispatcher) {
+                    val current = companionProfileStore.load()
+                    backgroundStorage.clearBackground(current.id)
+                    companionProfileStore.save(current.copy(backgroundPath = null))
+                }
+            }.onSuccess {
+                draft.update {
+                    it.copy(message = "已恢复默认对话背景", error = null)
+                }
+            }.onFailure { error ->
+                draft.update {
+                    it.copy(error = error.message ?: "无法重置对话背景")
                 }
             }
         }
@@ -272,7 +355,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun clearApiKey() {
-        chatEngine.resetSession()
+        chatEngine.resetSession(selectionStore.selection.value.conversationId)
         viewModelScope.launch {
             withContext(ioDispatcher) { apiSettingsStore.clearApiKey() }
             draft.update {
@@ -287,13 +370,14 @@ class SettingsViewModel @Inject constructor(
     }
 
     fun clearChatMessages() {
-        chatEngine.resetSession()
+        val conversationId = selectionStore.selection.value.conversationId
+        chatEngine.resetSession(conversationId)
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
                     val companion = companionProfileStore.load()
-                    conversationStore.clearMessages(ConversationIds.DEFAULT)
-                    conversationStore.ensureSeeded(ConversationIds.DEFAULT, companion)
+                    conversationStore.clearMessages(conversationId)
+                    conversationStore.ensureSeeded(conversationId, companion)
                 }
             }.onSuccess {
                 draft.update {

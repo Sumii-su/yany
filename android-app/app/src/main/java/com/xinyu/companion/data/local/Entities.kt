@@ -6,6 +6,25 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(
+    tableName = "companions",
+    indices = [
+        Index(value = ["name"]),
+        Index(value = ["updatedAt"]),
+    ],
+)
+data class CompanionEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val avatarPath: String?,
+    val backgroundPath: String?,
+    val persona: String,
+    val speakingStyle: String,
+    val boundaries: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+@Entity(
     tableName = "conversations",
     indices = [
         Index(value = ["companionId", "updatedAt"]),

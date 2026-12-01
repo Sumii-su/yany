@@ -1,5 +1,7 @@
 package com.xinyu.companion.domain
 
+import com.xinyu.companion.domain.agent.AgentToolCall
+
 enum class MessageRole {
     SYSTEM,
     USER,
@@ -31,20 +33,11 @@ data class ChatTurn(
     val assistant: ChatMessage,
 )
 
-data class MemoryRecord(
-    val id: String,
-    val companionId: String,
-    val type: String,
-    val content: String,
-    val importance: Int,
-    val userConfirmed: Boolean,
-    val createdAt: Long,
-)
-
 data class CompanionProfile(
     val id: String = MAIN_COMPANION_ID,
     val name: String = DEFAULT_NAME,
     val avatarPath: String? = null,
+    val backgroundPath: String? = null,
     val persona: String = "温和但不黏人，敏锐但不抢着分析，有自己的判断和一点干幽默",
     val speakingStyle: String = "自然的中文口语，具体、克制，不表演温柔，不连续追问",
     val boundaries: List<String> = listOf(
@@ -71,17 +64,35 @@ object ConversationIds {
     const val DEFAULT = "main-conversation"
 }
 
+data class ConversationOverview(
+    val id: String,
+    val companionId: String,
+    val title: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+data class WorkspaceSelection(
+    val companionId: String = CompanionProfile.MAIN_COMPANION_ID,
+    val conversationId: String = ConversationIds.DEFAULT,
+)
+
 data class ContextTurn(
     val id: String,
     val role: String,
     val content: String,
     val sequence: Long,
+    val toolCallId: String? = null,
+    val toolCalls: List<AgentToolCall> = emptyList(),
 )
 
 sealed interface GenerationEvent {
     data class Started(val generationId: String, val assistantMessageId: String?) : GenerationEvent
 
-    data class Delta(val text: String) : GenerationEvent
+    data class Delta(
+        val text: String,
+        val toolCallDeltas: List<ToolCallDelta> = emptyList(),
+    ) : GenerationEvent
 
     data class Safety(
         val level: String,
@@ -102,6 +113,13 @@ sealed interface GenerationEvent {
     ) : GenerationEvent
 }
 
+data class ToolCallDelta(
+    val index: Int,
+    val id: String? = null,
+    val name: String? = null,
+    val argumentsFragment: String? = null,
+)
+
 data class StreamSnapshot(
     val text: String = "",
     val completed: Boolean = false,
@@ -109,10 +127,14 @@ data class StreamSnapshot(
     val errorCode: String? = null,
     val retryable: Boolean = false,
     val safetyLevel: String = "normal",
+    val toolCalls: List<AgentToolCall> = emptyList(),
 )
 
 fun StreamSnapshot.reduce(event: GenerationEvent): StreamSnapshot = when (event) {
-    is GenerationEvent.Delta -> copy(text = text + event.text)
+    is GenerationEvent.Delta -> copy(
+        text = text + event.text,
+        toolCalls = mergeToolCalls(toolCalls, event.toolCallDeltas),
+    )
     is GenerationEvent.Safety -> copy(safetyLevel = event.level)
     GenerationEvent.Completed -> copy(completed = true, error = null)
     is GenerationEvent.Failed -> copy(
@@ -122,5 +144,25 @@ fun StreamSnapshot.reduce(event: GenerationEvent): StreamSnapshot = when (event)
         retryable = event.retryable,
     )
     is GenerationEvent.Started, is GenerationEvent.Usage -> this
+}
+
+private fun mergeToolCalls(
+    current: List<AgentToolCall>,
+    deltas: List<ToolCallDelta>,
+): List<AgentToolCall> {
+    if (deltas.isEmpty()) return current
+    val merged = current.associateBy { it.index }.toMutableMap()
+    deltas.forEach { delta ->
+        val existing = merged[delta.index]
+        val id = delta.id ?: existing?.id ?: "stream:#${delta.index}"
+        merged[delta.index] = AgentToolCall(
+            id = id,
+            name = delta.name ?: existing?.name.orEmpty(),
+            argumentsJson = existing?.argumentsJson.orEmpty() +
+                delta.argumentsFragment.orEmpty(),
+            index = delta.index,
+        )
+    }
+    return merged.values.sortedBy(AgentToolCall::index)
 }
 

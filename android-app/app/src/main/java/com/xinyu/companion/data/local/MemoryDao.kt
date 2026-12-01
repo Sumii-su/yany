@@ -148,7 +148,11 @@ interface MemoryDao {
     @Query(
         """
         SELECT * FROM memory_items
-        WHERE companionId = :companionId AND status != 'DELETED'
+        WHERE (
+            (ownerType = 'GLOBAL')
+            OR (ownerType = 'COMPANION' AND ownerId = :companionId)
+        )
+          AND status != 'DELETED'
         ORDER BY
           CASE status WHEN 'ACTIVE' THEN 0 WHEN 'CANDIDATE' THEN 1 ELSE 2 END,
           importance DESC,
@@ -160,7 +164,10 @@ interface MemoryDao {
     @Query(
         """
         SELECT * FROM memory_items
-        WHERE companionId = :companionId
+        WHERE (
+            (ownerType = 'GLOBAL')
+            OR (ownerType = 'COMPANION' AND ownerId = :companionId)
+        )
           AND status = 'ACTIVE'
           AND (validTo IS NULL OR validTo > :now)
           AND (
@@ -180,7 +187,10 @@ interface MemoryDao {
     @Query(
         """
         SELECT * FROM memory_items
-        WHERE companionId = :companionId
+        WHERE (
+            (ownerType = 'GLOBAL')
+            OR (ownerType = 'COMPANION' AND ownerId = :companionId)
+        )
           AND status = 'ACTIVE'
           AND kind IN ('BOUNDARY', 'PREFERENCE', 'RELATIONSHIP_PREFERENCE', 'FACT')
         ORDER BY
@@ -201,7 +211,10 @@ interface MemoryDao {
         """
         UPDATE memory_items
         SET status = 'EXPIRED', updatedAt = :now
-        WHERE companionId = :companionId
+        WHERE (
+            (ownerType = 'GLOBAL')
+            OR (ownerType = 'COMPANION' AND ownerId = :companionId)
+        )
           AND status IN ('ACTIVE', 'CANDIDATE')
           AND validTo IS NOT NULL
           AND validTo <= :now
@@ -212,7 +225,10 @@ interface MemoryDao {
     @Query(
         """
         SELECT * FROM memory_items
-        WHERE companionId = :companionId
+        WHERE (
+            (ownerType = 'GLOBAL')
+            OR (ownerType = 'COMPANION' AND ownerId = :companionId)
+        )
           AND status = 'ACTIVE'
           AND normalizedKey = :normalizedKey
         LIMIT 1
@@ -226,7 +242,10 @@ interface MemoryDao {
     @Query(
         """
         SELECT * FROM memory_items
-        WHERE companionId = :companionId
+        WHERE (
+            (ownerType = 'GLOBAL')
+            OR (ownerType = 'COMPANION' AND ownerId = :companionId)
+        )
           AND status = 'ACTIVE'
           AND scope = :scope
           AND subject = :subject
@@ -275,7 +294,10 @@ interface MemoryDao {
     @Query(
         """
         SELECT id FROM memory_items
-        WHERE companionId = :companionId
+        WHERE (
+            (ownerType = 'GLOBAL')
+            OR (ownerType = 'COMPANION' AND ownerId = :companionId)
+        )
           AND observedAt >= :since
           AND status != 'DELETED'
         """,
@@ -285,7 +307,10 @@ interface MemoryDao {
     @Query(
         """
         SELECT id FROM memory_items
-        WHERE companionId = :companionId
+        WHERE (
+            (ownerType = 'GLOBAL')
+            OR (ownerType = 'COMPANION' AND ownerId = :companionId)
+        )
           AND status = 'CANDIDATE'
           AND confirmationState != 'REJECTED'
         """,
@@ -295,11 +320,55 @@ interface MemoryDao {
     @Query("DELETE FROM memory_items")
     suspend fun deleteAllMemories()
 
+    @Query(
+        """
+        DELETE FROM memory_items
+        WHERE ownerType = 'COMPANION' AND ownerId = :companionId
+        """,
+    )
+    suspend fun deleteMemoriesForCompanion(companionId: String)
+
+    @Query(
+        """
+        DELETE FROM memory_items
+        WHERE ownerType = 'COMPANION' AND ownerId = :companionId
+        """,
+    )
+    suspend fun deleteVisibleMemories(companionId: String)
+
+    @Query(
+        """
+        SELECT id FROM memory_items
+        WHERE ownerType = 'COMPANION' AND ownerId = :companionId
+        """,
+    )
+    suspend fun getVisibleMemoryIds(companionId: String): List<String>
+
     @Query("DELETE FROM conversation_summaries")
     suspend fun deleteAllSummaries()
 
+    @Query(
+        """
+        DELETE FROM conversation_summaries
+        WHERE conversationId IN (
+            SELECT id FROM conversations WHERE companionId = :companionId
+        )
+        """,
+    )
+    suspend fun deleteSummariesForCompanion(companionId: String)
+
     @Query("DELETE FROM memory_jobs")
     suspend fun deleteAllJobs()
+
+    @Query(
+        """
+        DELETE FROM memory_jobs
+        WHERE conversationId IN (
+            SELECT id FROM conversations WHERE companionId = :companionId
+        )
+        """,
+    )
+    suspend fun deleteJobsForCompanion(companionId: String)
 
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertJob(job: MemoryJobEntity)

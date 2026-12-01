@@ -1,5 +1,12 @@
 package com.xinyu.companion.ui.chat
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -35,6 +42,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -44,6 +52,7 @@ import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,6 +81,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -80,6 +91,7 @@ import com.xinyu.companion.domain.ChatMessage
 import com.xinyu.companion.domain.ChatEngine
 import com.xinyu.companion.domain.MessageRole
 import com.xinyu.companion.domain.MessageStatus
+import com.xinyu.companion.data.reminder.ReminderNotifications
 import com.xinyu.companion.domain.settings.UiPreferences
 import com.xinyu.companion.ui.components.ActionSheet
 import com.xinyu.companion.ui.components.CompanionAvatar
@@ -90,8 +102,14 @@ import com.xinyu.companion.ui.components.StatusTone
 import com.xinyu.companion.ui.components.SubtleThinkingIndicator
 import com.xinyu.companion.ui.components.chatBubbleShape
 import com.xinyu.companion.ui.components.chatBubbleWidthFraction
+import coil.compose.AsyncImage
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.core.content.ContextCompat
 
 @Composable
 fun ChatScreen(
@@ -103,12 +121,16 @@ fun ChatScreen(
     onRetry: () -> Unit,
     onOpenDrawer: () -> Unit,
     companionAvatarPath: String? = state.companionAvatarPath,
+    companionBackgroundPath: String? = null,
     onSearchQueryChange: (String) -> Unit = {},
     onConfirmSearch: () -> Unit = {},
     onSendWithoutSearch: () -> Unit = {},
     onDismissSearchConfirmation: () -> Unit = {},
+    onConfirmReminder: () -> Unit = {},
+    onDismissReminder: () -> Unit = {},
     uiPreferences: UiPreferences = UiPreferences(),
 ) {
+    val context = LocalContext.current
     val initialVisibleMessageCount = 8
     val historyPageSize = 8
     val listState = rememberLazyListState()
@@ -131,6 +153,38 @@ fun ChatScreen(
     var historyInteractionStarted by remember { mutableStateOf(false) }
     var hasPositionedInitialWindow by remember { mutableStateOf(false) }
     var autoFollow by remember { mutableStateOf(true) }
+    var reminderPermissionError by rememberSaveable { mutableStateOf<String?>(null) }
+    val reminderPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        if (ReminderNotifications.enabled(context)) {
+            reminderPermissionError = null
+            onConfirmReminder()
+        } else {
+            reminderPermissionError = "通知权限未开启，提醒到点后不会显示"
+        }
+    }
+    fun requestReminderConfirmation() {
+        reminderPermissionError = null
+        when {
+            ReminderNotifications.enabled(context) -> onConfirmReminder()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED -> {
+                reminderPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            else -> {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    },
+                )
+                reminderPermissionError = "请允许通知后回到这里再次确认"
+            }
+        }
+    }
     val nearBottom by remember {
         derivedStateOf {
             val layout = listState.layoutInfo
@@ -259,6 +313,29 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
+                AnimatedVisibility(visible = state.reminderNotice != null) {
+                    StatusPill(
+                        label = state.reminderNotice.orEmpty(),
+                        tone = StatusTone.POSITIVE,
+                        icon = Icons.Outlined.NotificationsActive,
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    )
+                }
+                AnimatedVisibility(visible = state.pendingReminder != null) {
+                    state.pendingReminder?.let { proposal ->
+                        ReminderProposalCard(
+                            companionName = companionName,
+                            proposal = proposal,
+                            permissionError = reminderPermissionError,
+                            onConfirm = ::requestReminderConfirmation,
+                            onDismiss = {
+                                reminderPermissionError = null
+                                onDismissReminder()
+                            },
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                }
                 Composer(
                     companionName = companionName,
                     input = state.input,
@@ -284,6 +361,7 @@ fun ChatScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
+            ChatBackground(companionBackgroundPath)
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
@@ -319,7 +397,7 @@ fun ChatScreen(
                     item {
                         IntroHeroCard(
                             title = "只属于你的日常",
-                            body = "$companionName 是 AI 角色，不是真人。聊天和记忆加密保存在这台手机上；聊天请求以及开启自动记忆后的整理批次会发送到 DeepSeek。",
+                            body = "$companionName 是个人 Agent 的角色界面，不是真人。聊天和记忆加密保存在这台手机上；聊天请求以及开启自动记忆后的整理批次会发送到 DeepSeek。",
                             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                             contentColor = MaterialTheme.colorScheme.onSurface,
                         )
@@ -401,6 +479,117 @@ fun ChatScreen(
             onConfirm = onConfirmSearch,
             onSendWithoutSearch = onSendWithoutSearch,
             onDismiss = onDismissSearchConfirmation,
+        )
+    }
+}
+
+@Composable
+private fun ReminderProposalCard(
+    companionName: String,
+    proposal: ReminderProposalUiState,
+    permissionError: String?,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+        shape = MaterialTheme.shapes.large,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    Icons.Outlined.NotificationsActive,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    "${companionName}想提醒你",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Text(
+                proposal.message,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                formatReminderProposalTime(proposal.triggerAtMillis),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            val error = proposal.error ?: permissionError
+            if (error != null) {
+                Text(
+                    error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !proposal.isConfirming,
+                ) {
+                    Text("不用了")
+                }
+                Spacer(Modifier.width(4.dp))
+                Button(
+                    onClick = onConfirm,
+                    enabled = !proposal.isConfirming,
+                ) {
+                    if (proposal.isConfirming) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(7.dp))
+                    }
+                    Text(if (proposal.isConfirming) "正在保存" else "确认并提醒")
+                }
+            }
+        }
+    }
+}
+
+private fun formatReminderProposalTime(epochMillis: Long): String =
+    Instant.ofEpochMilli(epochMillis)
+        .atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+
+@Composable
+private fun ChatBackground(path: String?) {
+    val imageFile = remember(path) {
+        path?.takeIf(String::isNotBlank)
+            ?.let(::File)
+            ?.takeIf { it.exists() && it.isFile && it.length() > 0 }
+    } ?: return
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AsyncImage(
+            model = imageFile,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alpha = 0.34f,
+            modifier = Modifier.fillMaxSize(),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background.copy(alpha = 0.46f)),
         )
     }
 }

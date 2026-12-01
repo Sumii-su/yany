@@ -1,6 +1,7 @@
 package com.xinyu.companion.domain
 
 import com.google.common.truth.Truth.assertThat
+import com.xinyu.companion.domain.agent.AgentToolCall
 import org.junit.Test
 
 class StreamReducerTest {
@@ -25,6 +26,41 @@ class StreamReducerTest {
         assertThat(state.text).isEqualTo("部分回复")
         assertThat(state.completed).isTrue()
         assertThat(state.error).isEqualTo("连接中断")
+    }
+
+    @Test
+    fun `accumulates tool call arguments across deltas`() {
+        val state = StreamSnapshot()
+            .reduce(
+                GenerationEvent.Delta(
+                    text = "",
+                    toolCallDeltas = listOf(
+                        ToolCallDelta(
+                            index = 0,
+                            id = "call_1",
+                            name = "get_weather",
+                            argumentsFragment = """{"city":""",
+                        ),
+                    ),
+                ),
+            )
+            .reduce(
+                GenerationEvent.Delta(
+                    text = "",
+                    toolCallDeltas = listOf(
+                        ToolCallDelta(index = 0, argumentsFragment = """"苏州"}"""),
+                    ),
+                ),
+            )
+
+        assertThat(state.toolCalls).containsExactly(
+            AgentToolCall(
+                id = "call_1",
+                name = "get_weather",
+                argumentsJson = """{"city":"苏州"}""",
+                index = 0,
+            ),
+        )
     }
 }
 

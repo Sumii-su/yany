@@ -127,7 +127,8 @@ public class DatabaseMigrationTest {
         )
             .addMigrations(
                 AppDatabase.Companion.getMIGRATION_4_5(),
-                AppDatabase.Companion.getMIGRATION_5_6()
+                AppDatabase.Companion.getMIGRATION_5_6(),
+                AppDatabase.Companion.getMIGRATION_6_7()
             )
             .allowMainThreadQueries()
             .build();
@@ -137,13 +138,23 @@ public class DatabaseMigrationTest {
             try (Cursor cursor = database.getOpenHelper()
                 .getReadableDatabase()
                 .query(
-                    "SELECT statement, sourceKind, status FROM memory_items "
+                    "SELECT statement, sourceKind, status, ownerType, ownerId "
+                        + "FROM memory_items "
                         + "WHERE id = 'memory-legacy'"
                 )) {
                 assertThat(cursor.moveToFirst()).isTrue();
                 assertThat(cursor.getString(0)).isEqualTo("喜欢安静");
                 assertThat(cursor.getString(1)).isEqualTo("MANUAL");
                 assertThat(cursor.getString(2)).isEqualTo("ACTIVE");
+                assertThat(cursor.getString(3)).isEqualTo("COMPANION");
+                assertThat(cursor.getString(4)).isEqualTo("companion-linyu");
+            }
+
+            try (Cursor cursor = database.getOpenHelper()
+                .getReadableDatabase()
+                .query("SELECT name FROM companions WHERE id = 'companion-linyu'")) {
+                assertThat(cursor.moveToFirst()).isTrue();
+                assertThat(cursor.getString(0)).isEqualTo("林");
             }
 
             try (Cursor cursor = database.getOpenHelper()

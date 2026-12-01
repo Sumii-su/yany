@@ -14,15 +14,13 @@ class SharedPreferencesCompanionProfileStore(context: Context) : CompanionProfil
 
     override val profile: StateFlow<CompanionProfile> = mutableProfile.asStateFlow()
 
-    @Synchronized
-    override fun load(): CompanionProfile {
+    override suspend fun load(): CompanionProfile {
         val current = readProfile()
         mutableProfile.value = current
         return current
     }
 
-    @Synchronized
-    override fun save(profile: CompanionProfile): CompanionProfile {
+    override suspend fun save(profile: CompanionProfile): CompanionProfile {
         val normalized = normalize(profile)
         preferences.edit()
             .putString(KEY_NAME, normalized.name)
@@ -62,6 +60,7 @@ class SharedPreferencesCompanionProfileStore(context: Context) : CompanionProfil
             id = CompanionProfile.MAIN_COMPANION_ID,
             name = cleanName,
             avatarPath = cleanAvatarPath,
+            backgroundPath = profile.backgroundPath,
             persona = profile.persona,
             speakingStyle = profile.speakingStyle,
             boundaries = profile.boundaries,

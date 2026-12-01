@@ -17,7 +17,7 @@ class ChatScreenTest {
     val composeRule = createComposeRule()
 
     @Test
-    fun headerStatesThatContextIsSentToProvider() {
+    fun headerShowsCenteredCompanionAndStatus() {
         composeRule.setContent {
             MaterialTheme {
                 ChatScreen(
@@ -27,17 +27,14 @@ class ChatScreenTest {
                     onSend = {},
                     onStop = {},
                     onRetry = {},
-                    onOpenSettings = {},
+                    onOpenDrawer = {},
                 )
             }
         }
 
-        composeRule
-            .onNodeWithText("本地加密 · 必要上下文会发送给 DeepSeek")
-            .assertIsDisplayed()
-        composeRule
-            .onNodeWithText("私人对话 · 仅保存在本机")
-            .assertDoesNotExist()
+        composeRule.onNodeWithText("林").assertIsDisplayed()
+        composeRule.onNodeWithText("在线").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("打开抽屉").assertIsDisplayed()
     }
 
     @Test
@@ -54,7 +51,7 @@ class ChatScreenTest {
                     onSend = {},
                     onStop = {},
                     onRetry = {},
-                    onOpenSettings = {},
+                    onOpenDrawer = {},
                 )
             }
         }
@@ -65,7 +62,7 @@ class ChatScreenTest {
     }
 
     @Test
-    fun streamingReplacesSendWithStopAction() {
+    fun streamingShowsStopAndKeepsSendAvailableForQueueing() {
         composeRule.setContent {
             MaterialTheme {
                 ChatScreen(
@@ -79,13 +76,13 @@ class ChatScreenTest {
                     onSend = {},
                     onStop = {},
                     onRetry = {},
-                    onOpenSettings = {},
+                    onOpenDrawer = {},
                 )
             }
         }
 
         composeRule.onNodeWithContentDescription("停止生成").assertIsDisplayed()
-        composeRule.onNodeWithContentDescription("发送").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("发送").assertIsDisplayed()
     }
 
     @Test
@@ -107,7 +104,7 @@ class ChatScreenTest {
                     onSend = {},
                     onStop = {},
                     onRetry = {},
-                    onOpenSettings = {},
+                    onOpenDrawer = {},
                     onConfirmSearch = { confirmed = true },
                 )
             }
@@ -117,5 +114,35 @@ class ChatScreenTest {
         composeRule.onNodeWithText("失信被执行人 公开信息").assertIsDisplayed()
         composeRule.onNodeWithText("搜索并发送").performClick()
         composeRule.runOnIdle { assert(confirmed) }
+    }
+
+    @Test
+    fun reminderProposalShowsWhatWillBeCreatedBeforeConfirmation() {
+        composeRule.setContent {
+            MaterialTheme {
+                ChatScreen(
+                    state = ChatUiState(
+                        hasApiKey = true,
+                        isConversationReady = true,
+                        pendingReminder = ReminderProposalUiState(
+                            id = "proposal-1",
+                            message = "去驿站取快递",
+                            triggerAtMillis = System.currentTimeMillis() + 3_600_000,
+                        ),
+                    ),
+                    companionName = "林",
+                    onInputChange = {},
+                    onSend = {},
+                    onStop = {},
+                    onRetry = {},
+                    onOpenDrawer = {},
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("林想提醒你").assertIsDisplayed()
+        composeRule.onNodeWithText("去驿站取快递").assertIsDisplayed()
+        composeRule.onNodeWithText("确认并提醒").assertIsDisplayed()
+        composeRule.onNodeWithText("不用了").assertIsDisplayed()
     }
 }

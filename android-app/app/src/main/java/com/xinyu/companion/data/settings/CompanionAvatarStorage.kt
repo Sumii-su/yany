@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import com.xinyu.companion.domain.CompanionProfile
 import java.io.File
 import java.io.FileOutputStream
 
@@ -11,6 +12,11 @@ interface CompanionAvatarStorage {
     fun importAvatar(sourceUri: Uri): Result<String>
 
     fun clearAvatars()
+
+    fun importAvatar(companionId: String, sourceUri: Uri): Result<String> =
+        importAvatar(sourceUri)
+
+    fun clearAvatar(companionId: String) = clearAvatars()
 }
 
 class LocalCompanionAvatarStorage(
@@ -19,10 +25,17 @@ class LocalCompanionAvatarStorage(
     private val avatarDir: File
         get() = File(context.filesDir, AVATAR_DIR_NAME).apply { mkdirs() }
 
-    override fun importAvatar(sourceUri: Uri): Result<String> = runCatching {
+    override fun importAvatar(sourceUri: Uri): Result<String> =
+        importAvatar(CompanionProfile.MAIN_COMPANION_ID, sourceUri)
+
+    override fun importAvatar(
+        companionId: String,
+        sourceUri: Uri,
+    ): Result<String> = runCatching {
         val decoded = decodeSampledBitmap(sourceUri)
             ?: throw IllegalArgumentException("无法读取所选图片，请换一张重试")
-        val target = File(avatarDir, "companion_avatar_${System.currentTimeMillis()}.jpg")
+        val prefix = "avatar_${safeId(companionId)}_"
+        val target = File(avatarDir, "${prefix}${System.currentTimeMillis()}.jpg")
         try {
             FileOutputStream(target).use { out ->
                 val ok = decoded.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
@@ -32,13 +45,22 @@ class LocalCompanionAvatarStorage(
             decoded.recycle()
         }
         avatarDir.listFiles()
-            ?.filter { it.absolutePath != target.absolutePath }
+            ?.filter {
+                it.name.startsWith(prefix) && it.absolutePath != target.absolutePath
+            }
             ?.forEach { runCatching { it.delete() } }
         target.absolutePath
     }
 
     override fun clearAvatars() {
         avatarDir.listFiles()?.forEach { runCatching { it.delete() } }
+    }
+
+    override fun clearAvatar(companionId: String) {
+        val prefix = "avatar_${safeId(companionId)}_"
+        avatarDir.listFiles()
+            ?.filter { it.name.startsWith(prefix) }
+            ?.forEach { runCatching { it.delete() } }
     }
 
     private fun decodeSampledBitmap(uri: Uri): Bitmap? {
@@ -74,6 +96,10 @@ class LocalCompanionAvatarStorage(
         }
         return sample
     }
+
+    private fun safeId(value: String): String = value
+        .replace(Regex("[^A-Za-z0-9_-]"), "_")
+        .take(80)
 
     private companion object {
         const val AVATAR_DIR_NAME = "avatars"

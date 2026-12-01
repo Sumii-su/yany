@@ -7,6 +7,7 @@ import com.xinyu.companion.domain.GenerationEvent
 import com.xinyu.companion.domain.ReplyLength
 import com.xinyu.companion.domain.provider.ChatRequest
 import com.xinyu.companion.domain.provider.ProviderConfig
+import com.xinyu.companion.domain.agent.ToolSpec
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -145,6 +146,36 @@ class DeepSeekApiTest {
 
         val body = server.takeRequest().body.readUtf8()
         assertThat(body).contains("\"max_tokens\":1600")
+    }
+
+    @Test
+    fun `request serializes allowed tools`() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "text/event-stream")
+                .setBody("data: [DONE]\n\n"),
+        )
+
+        withTimeout(5_000) {
+            api.stream(
+                request().copy(
+                    tools = listOf(
+                        ToolSpec(
+                            id = "get_weather",
+                            description = "Get current weather",
+                            inputSchemaJson = """
+                                {"type":"object","properties":{"city":{"type":"string"}}}
+                            """.trimIndent(),
+                        ),
+                    ),
+                ),
+            ).toList()
+        }
+
+        val body = server.takeRequest().body.readUtf8()
+        assertThat(body).contains("\"tools\":[")
+        assertThat(body).contains("\"name\":\"get_weather\"")
+        assertThat(body).contains("\"tool_choice\":\"auto\"")
     }
 
     @Test

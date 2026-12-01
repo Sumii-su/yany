@@ -413,17 +413,83 @@ class MemoryRepositoryTest {
     @Test
     fun `clear all removes memories summaries and jobs`() = runTest {
         chatRepository.ensureSeeded("c1", CompanionProfile())
+        chatRepository.ensureSeeded("c2", CompanionProfile())
         val turn = completeTurn("c1", "记住我喜欢安静")
+        completeTurn("c2", "第二个窗口也应该停止回填")
         commitSingleMemory("c1", turn.user.id, turn.assistant.id, "安静")
 
-        repository.clearAllMemories("c1")
+        repository.clearAllMemories(CompanionProfile.MAIN_COMPANION_ID, "c1")
 
         assertThat(repository.observeMemories(CompanionProfile.MAIN_COMPANION_ID).first())
             .isEmpty()
         assertThat(repository.latestSummary("c1")).isNull()
         assertThat(queryCount("SELECT COUNT(*) FROM memory_jobs")).isEqualTo(0)
         assertThat(repository.enqueue("c1", CompanionProfile.MAIN_COMPANION_ID)).isNull()
+        assertThat(repository.enqueue("c2", CompanionProfile.MAIN_COMPANION_ID)).isNull()
     }
+
+    @Test
+    fun `shared communication boundary is visible to another companion but relationship memory is private`() =
+        runTest {
+            val otherCompanionId = "companion-other"
+            repository.addManualMemory(
+                ManualMemoryInput(
+                    companionId = CompanionProfile.MAIN_COMPANION_ID,
+                    kind = MemoryKind.BOUNDARY,
+                    statement = "用户不喜欢被连续追问。",
+                ),
+            )
+            repository.addManualMemory(
+                ManualMemoryInput(
+                    companionId = CompanionProfile.MAIN_COMPANION_ID,
+                    kind = MemoryKind.RELATIONSHIP_PREFERENCE,
+                    statement = "用户希望林先停下来听自己说完。",
+                ),
+            )
+            repository.addManualMemory(
+                ManualMemoryInput(
+                    companionId = CompanionProfile.MAIN_COMPANION_ID,
+                    kind = MemoryKind.PREFERENCE,
+                    statement = "用户喜欢安静的雨天。",
+                ),
+            )
+
+            val otherMemories = repository.observeMemories(otherCompanionId).first()
+            assertThat(otherMemories.map { it.statement })
+                .contains("用户不喜欢被连续追问。")
+            assertThat(otherMemories.map { it.statement })
+                .doesNotContain("用户希望林先停下来听自己说完。")
+            assertThat(otherMemories.map { it.statement })
+                .doesNotContain("用户喜欢安静的雨天。")
+            assertThat(otherMemories.first { it.kind == MemoryKind.BOUNDARY }.ownerType.name)
+                .isEqualTo("GLOBAL")
+        }
+
+    @Test
+    fun `clearing one companion keeps shared communication rules available to others`() =
+        runTest {
+            chatRepository.ensureSeeded("c1", CompanionProfile())
+            repository.addManualMemory(
+                ManualMemoryInput(
+                    companionId = CompanionProfile.MAIN_COMPANION_ID,
+                    kind = MemoryKind.BOUNDARY,
+                    statement = "用户不喜欢被连续追问。",
+                ),
+            )
+            repository.addManualMemory(
+                ManualMemoryInput(
+                    companionId = CompanionProfile.MAIN_COMPANION_ID,
+                    kind = MemoryKind.FACT,
+                    statement = "用户偏好周末整理房间。",
+                ),
+            )
+
+            repository.clearAllMemories(CompanionProfile.MAIN_COMPANION_ID, "c1")
+
+            val remaining = repository.observeMemories("companion-other").first()
+            assertThat(remaining.map { it.statement })
+                .containsExactly("用户不喜欢被连续追问。")
+        }
 
     private suspend fun commitSingleMemory(
         conversationId: String,

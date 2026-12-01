@@ -1,6 +1,7 @@
 package com.xinyu.companion.data.network
 
 import com.xinyu.companion.domain.GenerationEvent
+import com.xinyu.companion.domain.ToolCallDelta
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
@@ -33,13 +34,27 @@ class DeepSeekStreamParser(
         val choice = (payload["choices"] as? JsonArray)
             ?.firstOrNull()
             as? JsonObject
-        val content = (
-            (choice?.get("delta") as? JsonObject)
-                ?.get("content") as? JsonPrimitive
-            )?.contentOrNull
+        val delta = choice?.get("delta") as? JsonObject
+        val content = (delta?.get("content") as? JsonPrimitive)?.contentOrNull
+        val toolCallDeltas = (delta?.get("tool_calls") as? JsonArray)
+            .orEmpty()
+            .mapIndexedNotNull { position, element ->
+                val call = element as? JsonObject ?: return@mapIndexedNotNull null
+                val function = call["function"] as? JsonObject
+                ToolCallDelta(
+                    index = (call["index"] as? JsonPrimitive)?.intOrNull ?: position,
+                    id = (call["id"] as? JsonPrimitive)?.contentOrNull,
+                    name = (function?.get("name") as? JsonPrimitive)?.contentOrNull,
+                    argumentsFragment = (function?.get("arguments") as? JsonPrimitive)
+                        ?.contentOrNull,
+                )
+            }
 
-        if (!content.isNullOrEmpty()) {
-            return GenerationEvent.Delta(content)
+        if (!content.isNullOrEmpty() || toolCallDeltas.isNotEmpty()) {
+            return GenerationEvent.Delta(
+                text = content.orEmpty(),
+                toolCallDeltas = toolCallDeltas,
+            )
         }
 
         val usage = payload["usage"] as? JsonObject ?: return null

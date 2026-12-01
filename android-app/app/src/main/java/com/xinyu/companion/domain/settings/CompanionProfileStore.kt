@@ -6,7 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 interface CompanionProfileStore {
     val profile: StateFlow<CompanionProfile>
 
-    fun load(): CompanionProfile
+    suspend fun load(): CompanionProfile
 
-    fun save(profile: CompanionProfile): CompanionProfile
+    suspend fun save(profile: CompanionProfile): CompanionProfile
 }

@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import com.xinyu.companion.domain.CompanionProfile
 import java.io.File
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -16,7 +17,7 @@ class CompanionProfileStoreTest {
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
     @Test
-    fun `persists nickname and readable avatar file while preserving companion id`() {
+    fun `persists nickname and readable avatar file while preserving companion id`() = runTest {
         val store = SharedPreferencesCompanionProfileStore(context)
         val avatar = File(context.filesDir, "test_avatar.jpg").apply {
             writeBytes(byteArrayOf(1, 2, 3, 4))
@@ -40,7 +41,7 @@ class CompanionProfileStoreTest {
     }
 
     @Test
-    fun `blank name falls back to default companion name`() {
+    fun `blank name falls back to default companion name`() = runTest {
         val store = SharedPreferencesCompanionProfileStore(context)
 
         val saved = store.save(CompanionProfile(name = "   "))

@@ -43,7 +43,6 @@ class AndroidReminderAlarmScheduler(
             action = ReminderReceiver.ACTION_FIRE
             data = ReminderReceiver.ruleUri(rule.id)
             putExtra(ReminderReceiver.EXTRA_RULE_ID, rule.id)
-            putExtra(ReminderReceiver.EXTRA_MESSAGE, rule.message)
         }
         return PendingIntent.getBroadcast(
             context,

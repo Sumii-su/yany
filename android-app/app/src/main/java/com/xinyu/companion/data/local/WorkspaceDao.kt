@@ -18,12 +18,6 @@ interface WorkspaceDao {
     @Query("SELECT * FROM companions ORDER BY updatedAt DESC, name COLLATE NOCASE ASC")
     fun observeCompanions(): Flow<List<CompanionEntity>>
 
-    @Query("SELECT * FROM companions ORDER BY updatedAt DESC, name COLLATE NOCASE ASC")
-    suspend fun getCompanions(): List<CompanionEntity>
-
-    @Query("SELECT * FROM companions WHERE id = :companionId LIMIT 1")
-    fun observeCompanion(companionId: String): Flow<CompanionEntity?>
-
     @Query("SELECT * FROM companions WHERE id = :companionId LIMIT 1")
     suspend fun getCompanion(companionId: String): CompanionEntity?
 
@@ -51,6 +45,4 @@ interface WorkspaceDao {
     @Query("DELETE FROM conversations WHERE id = :conversationId")
     suspend fun deleteConversation(conversationId: String)
 
-    @Query("UPDATE conversations SET title = :title, updatedAt = :updatedAt WHERE id = :id")
-    suspend fun renameConversation(id: String, title: String, updatedAt: Long)
 }

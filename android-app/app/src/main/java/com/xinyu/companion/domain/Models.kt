@@ -33,16 +33,6 @@ data class ChatTurn(
     val assistant: ChatMessage,
 )
 
-data class MemoryRecord(
-    val id: String,
-    val companionId: String,
-    val type: String,
-    val content: String,
-    val importance: Int,
-    val userConfirmed: Boolean,
-    val createdAt: Long,
-)
-
 data class CompanionProfile(
     val id: String = MAIN_COMPANION_ID,
     val name: String = DEFAULT_NAME,

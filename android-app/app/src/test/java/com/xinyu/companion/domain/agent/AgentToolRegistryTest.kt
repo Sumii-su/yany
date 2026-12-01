@@ -47,6 +47,18 @@ class AgentToolRegistryTest {
     }
 
     @Test
+    fun `system permission tools fail without executing`() = runTest {
+        val registry = AgentToolRegistry(listOf(FakeSystemPermissionTool))
+
+        val result = registry.execute(
+            AgentToolCall("call-system", FakeSystemPermissionTool.spec.id, "{}"),
+        )
+
+        assertThat(result.ok).isFalse()
+        assertThat(result.errorCode).isEqualTo("system_grant_required")
+    }
+
+    @Test
     fun `tool observations escape embedded prompt tags`() {
         val observation = AgentToolResult(
             callId = "call-5",
@@ -96,4 +108,18 @@ private object FakeSideEffectTool : AgentTool {
         ok = true,
         content = "created",
     )
+}
+
+private object FakeSystemPermissionTool : AgentTool {
+    override val spec = ToolSpec(
+        id = "system_tool",
+        description = "Needs an Android grant",
+        inputSchemaJson = """{"type":"object"}""",
+        permission = ToolPermission.SYSTEM_GRANT_REQUIRED,
+    )
+
+    override suspend fun execute(
+        call: AgentToolCall,
+        context: ToolExecutionContext,
+    ): AgentToolResult = error("must not execute")
 }

@@ -73,7 +73,7 @@ class ChatRepositoryTest {
 
     @Test
     fun `duplicate sequence is rejected instead of replacing a message`() = runTest {
-        val dao = database.companionDao()
+        val dao = database.chatDao()
         dao.insertConversation(
             ConversationEntity(
                 id = "c1",
@@ -121,7 +121,7 @@ class ChatRepositoryTest {
         repository.ensureSeeded("c1", CompanionProfile())
         repository.appendTurn("c1", "会被级联删除")
 
-        database.companionDao().deleteConversation("c1")
+        database.chatDao().deleteConversation("c1")
 
         assertThat(repository.getMessages("c1")).isEmpty()
     }

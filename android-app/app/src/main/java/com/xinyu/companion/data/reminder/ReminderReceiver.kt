@@ -41,7 +41,6 @@ class ReminderReceiver : BroadcastReceiver() {
         const val ACTION_FIRE = "com.xinyu.companion.reminder.FIRE"
         const val ACTION_DISMISS = "com.xinyu.companion.reminder.DISMISS"
         const val EXTRA_RULE_ID = "rule_id"
-        const val EXTRA_MESSAGE = "message"
 
         fun ruleUri(id: String) = android.net.Uri.parse("yanyu://reminder/$id")
     }

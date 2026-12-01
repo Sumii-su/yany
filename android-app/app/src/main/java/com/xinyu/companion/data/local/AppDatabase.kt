@@ -22,7 +22,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
-    abstract fun companionDao(): CompanionDao
+    abstract fun chatDao(): ChatDao
     abstract fun workspaceDao(): WorkspaceDao
     abstract fun memoryDao(): MemoryDao
     abstract fun perceptionDao(): PerceptionDao

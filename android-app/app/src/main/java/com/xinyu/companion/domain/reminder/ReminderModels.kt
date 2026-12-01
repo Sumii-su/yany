@@ -43,7 +43,4 @@ object ReminderPolicy {
         }
     }
 
-    fun pending(rules: List<ReminderRule>, nowMillis: Long): List<ReminderRule> =
-        rules.filter { it.triggerAtMillis > nowMillis }
-            .sortedBy(ReminderRule::triggerAtMillis)
 }

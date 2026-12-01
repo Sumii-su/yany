@@ -90,8 +90,6 @@ class AgentToolRegistry(
 
     fun specs(): List<ToolSpec> = tools.values.map(AgentTool::spec)
 
-    fun find(toolId: String): AgentTool? = tools[toolId]
-
     suspend fun execute(
         call: AgentToolCall,
         context: ToolExecutionContext = ToolExecutionContext(),
@@ -104,7 +102,19 @@ class AgentToolRegistry(
                 content = "Tool is not available.",
                 errorCode = "unknown_tool",
             )
-        if (tool.spec.effect == ToolEffect.SIDE_EFFECT && !context.approvedSideEffect) {
+        if (tool.spec.permission == ToolPermission.SYSTEM_GRANT_REQUIRED) {
+            return AgentToolResult(
+                callId = call.id,
+                toolId = tool.spec.id,
+                ok = false,
+                content = "A required Android permission has not been granted.",
+                errorCode = "system_grant_required",
+            )
+        }
+        val requiresApproval =
+            tool.spec.effect == ToolEffect.SIDE_EFFECT ||
+                tool.spec.permission == ToolPermission.USER_CONFIRM
+        if (requiresApproval && !context.approvedSideEffect) {
             return AgentToolResult(
                 callId = call.id,
                 toolId = tool.spec.id,

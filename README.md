@@ -1,4 +1,4 @@
-# 言语 2.1.0：本地优先个人 Agent
+# 言语 2.1.1：本地优先个人 Agent
 
 言语是一个 Android 原生的本地优先个人 Agent。当前版本的核心是：
 
@@ -79,13 +79,13 @@ Android 包名仍保留为 `com.xinyu.companion`。这个内部标识不面向�
 APK 位于：
 
 ```text
-artifacts/yanyu-personal-2.1.0-debug.apk
+artifacts/yanyu-personal-2.1.1-debug.apk
 ```
 
 SHA-256：
 
 ```text
-3E107F13E39C97C11858E009E3D74472DF23BCD92E81D034BE8B40E21EAB990C
+6FB69CFE76FB37C0FC1A57FECDA6C639D9959524A1B218DD3E70A2D0E20AFD2E
 ```
 
 把 APK 发到 Android 手机后直接安装。若系统提示“允许安装未知应用”，只为文件管理器或浏览器临时开启该权限。
@@ -196,7 +196,7 @@ docs/言语-2.1.0-自然语言提醒.md  2.1.0 交付说明
 
 ## 验证状态
 
-- Android JVM/Robolectric 测试：196/196 通过。
+- Android JVM/Robolectric 测试：197/197 通过。
 - 2.0.0 的 Compose UI instrumentation：13/13 通过，运行于荣耀 `BVL-AN16` / Android 16 真机。
 - 2.1.0 新增提醒确认卡已通过仪器测试源码编译，并在真机完成真实 API 到本地规则的完整手测。
 - 剩余 2 项通知与系统提醒 runtime instrumentation 本轮未执行，避免改写测试手机的真实通知数据。
@@ -214,6 +214,17 @@ docs/言语-2.1.0-自然语言提醒.md  2.1.0 交付说明
 - NotificationListenerService 在 Android 15 模拟器真实绑定并接收测试通知，应用无崩溃。
 - Open-Meteo 苏州实时天气请求已实际连通。
 - Android 15 上已完成真实系统闹钟 → BroadcastReceiver → 本地通知闭环测试。
+
+## 2.1.1 代码清理
+
+- 删除未使用的 `TokenEstimator`、旧 `MemoryRecord` 领域模型和提醒排序辅助函数。
+- 删除旧单角色记忆 DAO；数据表与历史迁移保留，当前记忆统一经过 `MemoryDao`。
+- 删除未调用的会话查询、消息删除和会话重命名 DAO 方法。
+- 将只管理消息和会话的 `CompanionDao` 改名为 `ChatDao`，避免与真正的角色存储混淆。
+- 删除提醒闹钟 Intent 中没有读取方的正文 Extra。
+- 删除未直接使用的生命周期依赖声明。
+- 工具权限字段不再只是说明性元数据：用户确认和系统授权要求由工具注册表强制执行。
+- 本版不改变 Room 表结构、数据库版本、包名、加密数据或用户聊天记录。
 
 ## 2.1.0 自然语言提醒
 

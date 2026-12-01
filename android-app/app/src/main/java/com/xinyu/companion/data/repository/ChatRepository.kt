@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.map
 class ChatRepository @Inject constructor(
     private val database: Provider<AppDatabase>,
 ) : ChatConversationStore, ConversationDirectory {
-    private val dao by lazy { database.get().companionDao() }
+    private val dao by lazy { database.get().chatDao() }
     private val workspaceDao by lazy { database.get().workspaceDao() }
 
     override fun observeMessages(conversationId: String): Flow<List<ChatMessage>> =

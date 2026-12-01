@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 class AndroidForegroundAppProvider @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : ForegroundAppProvider {
+    @Suppress("DEPRECATION")
     override suspend fun current(): ForegroundAppSnapshot? = withContext(Dispatchers.IO) {
         if (!hasUsageAccess()) return@withContext null
         val manager = context.getSystemService(UsageStatsManager::class.java)
